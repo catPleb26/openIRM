@@ -1,7 +1,7 @@
 # MATLAB migration tools
 
 These utilities read the original openIRM 1.1.5 distribution using Python.
-Run the commands from the repository root after an [editable install](../../README.md#start-here).
+Run the commands from the repository root after an [editable install](../../README.md#development-and-validation).
 Replace `SOURCE` with the directory containing `matlab_src`, `market_inputs`
 and `examples`. No MATLAB installation is needed.
 

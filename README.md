@@ -5,50 +5,20 @@ from two perspectives, and estimate the one-year Solvency Capital Requirement.
 This is a native NumPy/SciPy port of openIRM MATLAB 1.1.5, based on the
 [European Actuarial Journal paper](https://doi.org/10.1007/s13385-025-00435-6).
 
-This migration was done by Mark-Oliver Wolf and GPT-6.3 Astra High Thinking.
-Please remember to cite the [European Actuarial Journal paper](https://doi.org/10.1007/s13385-025-00435-6) if you used openIRM for your research.
-
-**Reproducing the original interest rate stress.** New Python runs apply
-the three PCA shocks directly, with a 10-year forward shock decay beyond
-the final PCA maturity. To use the paper implementation's NSS refit, pass
-`Parameters(curve_stress="nss_legacy")` as `parameters=` or use
-`--curve-stress nss_legacy`. The [research note](docs/curve-stress/curve-stress.pdf)
-and [reproducible comparison](docs/curve-stress/README.md) document the
-runtime and capital effects.
-
-## Abstract
-
-We introduce `openIRM`, the Internal Risk Model of an artificial life insurer, designed to allow an easy benchmarking of nested simulation techniques for Solvency Capital Requirement (SCR) estimation under Solvency II and other actuarial methods. `openIRM` integrates an economic scenario generator and a cash flow projection model, enabling the computation of the available capital (basic own funds) through both the direct and indirect method. Leveraging a two-factor Gaussian model for stochastic short rates and a generalized Black-Scholes model for stock dynamics, the framework supports policyholder investments via guaranteed minimum-income benefit contracts. We extend the asset-liability management model by Diehl et al. (2022), and prove the theoretical convergence of the direct and indirect method under appropriate assumptions. Calibrated using interest rate caps from 2016 to the end of 2023, `openIRM` allows estimation of available capital distributions and SCR dynamics for each trading day in that range.
-
 ## Start here
 
-Use Python 3.10 or later in a virtual environment. The wheel includes
-the historical portfolios and market data. No MATLAB installation is needed.
-
-**Install a published version.** Once openIRM 2.0.0 is available on PyPI,
-install it from any directory with
+Install [openIRM from PyPI](https://pypi.org/project/openirm/) in a
+Python 3.10+ virtual environment. The package includes historical portfolios
+and market data, so you can run it without Git or MATLAB.
 
 ```sh
-python -m pip install "openirm==2.0.0"
+python -m pip install openirm
 python -m openirm --version
 ```
 
-For the latest published version, use `python -m pip install openirm`.
-See the [changelog](CHANGELOG.md) for compatibility with the earlier
-MATLAB and Python versions.
-
-**Install from the checkout.** Before the first upload, or to work on
-the model and run the repository tests, run these commands from the root.
-
-```sh
-python -m pip install -e ".[test]"
-python -m pytest -q
-python -m openirm --help
-```
-
-With uv, you can instead install using `uv pip install -e ".[test]"` in the
-active environment. On Windows, use `.venv\Scripts\python.exe` in place of
-`python` to select the local environment without activating it.
+To reproduce the [2.0.0 release](https://pypi.org/project/openirm/2.0.0/),
+use `python -m pip install "openirm==2.0.0"`. See the [changelog](CHANGELOG.md)
+for compatibility with earlier versions.
 
 For a guided first run, open the [Python notebook](examples/python/how_to_openIRM.ipynb)
 or the [R Markdown example](examples/R/how_to_openIRM.Rmd). Both start from
@@ -56,7 +26,9 @@ a historical portfolio and compare the two capital estimates for each
 year-end scenario. The [example guide](examples/README.md) covers setup,
 output files and how to reproduce the same run in both languages.
 
-For a first valuation, compare the two estimators using the same market paths.
+### Compare the two capital estimates
+
+This example values today's available capital on 8,192 shared market paths.
 
 ```python
 import numpy as np
@@ -76,13 +48,17 @@ discounted shareholder contributions. Under Theorem 5.8 these agree **in
 conditional expectation**. Individual paths can differ substantially. See
 [validation results](docs/VALIDATION.md) and the [correction log](docs/MIGRATION.md).
 
-Run `python tools/validate_capital.py` for the 16 date-based checks using
-only the bundled inputs. Add `--backend process --n-workers 4` to repeat
-them with spawned workers. [GitHub Actions](.github/workflows/ci.yml) runs
-both configurations, the test suite and installed wheel checks on every
-push and pull request. The [release guide](docs/RELEASING.md) explains
-how to build, test and publish the package. The [migration tools](tools/migration/README.md)
-cover conversion, archived MATLAB comparisons and nine additional stress cases.
+**Reproducing the original interest rate stress.** New Python runs apply
+the three PCA shocks directly, with a 10-year forward shock decay beyond
+the final PCA maturity. To use the paper implementation's NSS refit, pass
+`Parameters(curve_stress="nss_legacy")` as `parameters=` or use
+`--curve-stress nss_legacy`. The [research note](docs/curve-stress/curve-stress.pdf)
+and [reproducible comparison](docs/curve-stress/README.md) document the
+runtime and capital effects.
+
+## Abstract
+
+We introduce `openIRM`, the Internal Risk Model of an artificial life insurer, designed to allow an easy benchmarking of nested simulation techniques for Solvency Capital Requirement (SCR) estimation under Solvency II and other actuarial methods. `openIRM` integrates an economic scenario generator and a cash flow projection model, enabling the computation of the available capital (basic own funds) through both the direct and indirect method. Leveraging a two-factor Gaussian model for stochastic short rates and a generalized Black-Scholes model for stock dynamics, the framework supports policyholder investments via guaranteed minimum-income benefit contracts. We extend the asset-liability management model by Diehl et al. (2022), and prove the theoretical convergence of the direct and indirect method under appropriate assumptions. Calibrated using interest rate caps from 2016 to the end of 2023, `openIRM` allows estimation of available capital distributions and SCR dynamics for each trading day in that range.
 
 ## Nested simulation
 
@@ -316,7 +292,33 @@ generated result sets are outside the Python runtime. The Python package uses
 precalibrated interest rate parameters. Fitting caps from raw quotes is
 outside the current scope.
 
+## Development and validation
+
+To change the model or run the repository tests, start in the root of
+a source checkout with a separate virtual environment activated.
+
+```sh
+python -m pip install -e ".[test]"
+python -m pytest -q
+python -m openirm --help
+```
+
+With uv, you can instead install using `uv pip install -e ".[test]"` in the
+active environment. On Windows, use `.venv\Scripts\python.exe` in place of
+`python` to select the local environment without activating it.
+
+Run `python tools/validate_capital.py` for the 16 date-based checks using
+only the bundled inputs. Add `--backend process --n-workers 4` to repeat
+them with spawned workers. [GitHub Actions](.github/workflows/ci.yml) runs
+both configurations, the test suite and installed wheel checks on every
+push and pull request. The [release guide](docs/RELEASING.md) explains
+how to build, test and publish the package. The [migration tools](tools/migration/README.md)
+cover conversion, archived MATLAB comparisons and nine additional stress cases.
+
 ## Attribution
+
+This migration was done by Mark-Oliver Wolf and GPT-6.3 Astra High Thinking.
+Please remember to cite the [European Actuarial Journal paper](https://doi.org/10.1007/s13385-025-00435-6) if you used openIRM for your research.
 
 Based on openIRM by Mark-Oliver Wolf, Benedict Nikolaus Meyer, Philipp Mahler
 and Maximilian Diehl. Distributed under the [MIT license](LICENSE).

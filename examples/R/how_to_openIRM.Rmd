@@ -10,18 +10,36 @@ in one year? This example follows the nested simulation in the
 R calls the Python package through its command-line interface, then reads
 the results into data frames. The calculations below use only base R.
 
+## Install openIRM from PyPI
+
+In a terminal with a Python 3.10+ virtual environment active, run
+
+```sh
+python -m pip install openirm
+python -m openirm --version
+python -c "import sys; print(sys.executable)"
+```
+
+The [PyPI package](https://pypi.org/project/openirm/) includes the data.
+You can run this file without cloning the repository or installing MATLAB.
+To reproduce version 2.0.0, use `python -m pip install "openirm==2.0.0"`.
+
 ## Select Python and set the sample sizes
 
-Knit this document or run the chunks in order. If you have several Python
-installations, set the environment variable `OPENIRM_PYTHON` to the full
-path of the Python executable with `openirm` installed. Otherwise the
-example looks for the repository's `.venv` and then Python on your PATH.
+If RStudio uses a different Python, copy the path from the last command
+into `Sys.setenv(OPENIRM_PYTHON = "/full/path/to/python")` in the R console
+before running the chunks. On Windows, use forward slashes in R strings.
+By default, the example checks the active virtual environment, a local
+`.venv` and then Python on your PATH.
 
 ```{r settings}
 python <- Sys.getenv("OPENIRM_PYTHON")
 if (!nzchar(python)) {
   executable <- if (.Platform$OS.type == "windows") "Scripts/python.exe" else "bin/python"
-  candidates <- c(file.path(c(".", "../.."), ".venv", executable),
+  active <- Sys.getenv("VIRTUAL_ENV")
+  candidates <- c(if (nzchar(active)) file.path(active, executable),
+                  file.path(".venv", executable),
+                  if (file.exists("../../pyproject.toml")) file.path("../..", ".venv", executable),
                   Sys.which(c("python", "python3")))
   python <- candidates[file.exists(candidates)][1]
 }
@@ -30,6 +48,11 @@ if (is.na(python) || !file.exists(python)) {
 }
 # Windows needs the full path here. On Unix keep the virtual environment symlink.
 if (.Platform$OS.type == "windows") python <- normalizePath(python)
+openirm_version <- system2(python, c("-m", "openirm", "--version"), stdout = TRUE)
+if (!is.null(attr(openirm_version, "status"))) {
+  stop("Check OPENIRM_PYTHON or install openirm with pip in the selected environment.")
+}
+message(openirm_version)
 
 trading_day <- "2022-10-15"
 n_outer <- 10
