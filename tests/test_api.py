@@ -1,5 +1,6 @@
 import csv
 import sys
+from importlib.metadata import version
 
 import numpy as np
 import pytest
@@ -8,6 +9,7 @@ from openirm import (
     AC0_simulation,
     Model,
     Parameters,
+    __version__,
     compute_SCR,
     p_simulation,
     q_simulation,
@@ -17,6 +19,15 @@ from openirm.__main__ import main
 from openirm.api import _read_rows
 
 DAY = "2022-10-15"
+
+
+def test_installed_version(monkeypatch, capsys):
+    assert __version__ == version("openirm")
+    monkeypatch.setattr(sys, "argv", ["openirm", "--version"])
+    with pytest.raises(SystemExit) as result:
+        main()
+    assert result.value.code == 0
+    assert capsys.readouterr().out.strip() == f"openirm {__version__}"
 
 
 def read(path):

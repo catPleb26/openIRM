@@ -10,11 +10,13 @@ Python model with its bundled data. Neither needs MATLAB or its runtime.
 
 ## Install the model
 
-Start in the repository root with a Python 3.10+ virtual environment
-active. Install the package in that environment with `python -m pip install -e .`
-or `uv pip install -e .`. Keep that environment selected when opening the
-tutorial. The optional notebook and rendering tools below are separate
-from the model.
+Use a Python 3.10+ virtual environment. For a checkout, run
+`python -m pip install -e .` or `uv pip install -e .` from the repository root.
+Once 2.0.0 is published, you can also download either tutorial above
+and run `python -m pip install "openirm==2.0.0"` without a checkout.
+Keep that environment selected when opening the tutorial. The commands
+below assume the repository layout. For a downloaded file, use its local
+path. Notebook and rendering tools are separate from the model.
 
 ## Python
 

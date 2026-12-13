@@ -1,23 +1,47 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "openirm"
-version = "0.1.0"
-description = "Native Python implementation of the openIRM life insurer"
+version = "2.0.0"
+description = "Nested Monte Carlo simulation of available capital and solvency risk for a life insurer"
+readme = "docs/PYPI.md"
+authors = [{name = "Mark-Oliver Wolf"}]
 requires-python = ">=3.10"
 dependencies = ["numpy>=1.24", "scipy>=1.10", "threadpoolctl>=3.1"]
-license = {file = "LICENSE"}
+license = "MIT"
+license-files = ["LICENSE"]
+keywords = ["actuarial", "life insurance", "solvency", "Monte Carlo"]
+classifiers = [
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Scientific/Engineering",
+]
+
+[project.urls]
+Repository = "https://github.com/catPleb26/openIRM"
+Documentation = "https://github.com/catPleb26/openIRM#readme"
+Examples = "https://github.com/catPleb26/openIRM/tree/main/examples"
+Issues = "https://github.com/catPleb26/openIRM/issues"
+Changelog = "https://github.com/catPleb26/openIRM/blob/main/CHANGELOG.md"
+Paper = "https://doi.org/10.1007/s13385-025-00435-6"
 
 [project.optional-dependencies]
 test = ["pytest>=7"]
 
 [tool.setuptools]
-packages = ["openirm"]
+packages = ["openirm", "openirm.data"]
+include-package-data = false
 
 [tool.setuptools.package-data]
-openirm = ["data/*.csv", "data/*.npz"]
+"openirm.data" = ["*.csv", "*.npz"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

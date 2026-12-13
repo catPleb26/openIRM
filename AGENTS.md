@@ -32,7 +32,10 @@ python tools/validate_capital.py --backend process --n-workers 4
   cells and the R Markdown chunks. Put `Rscript` on PATH for the R test.
   CI installs base R in the test job.
   For packaging or data changes, install a wheel outside the checkout and
-  exercise the affected workflow there to catch missing package data.
+  exercise the affected workflow there to catch missing package data. Follow
+  the [release checks](docs/RELEASING.md#build-and-check-locally) for both
+  archives, including `tools/check_dist.py` and `tools/check_wheel.py`.
+  Keep the version in `pyproject.toml` and use the installed metadata in code.
 - For MATLAB comparisons and full history validation, follow the
   [migration commands](tools/migration/README.md). These need external inputs.
   Report any skipped checks and the missing inputs.
