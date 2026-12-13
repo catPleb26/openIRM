@@ -29,6 +29,56 @@ On the [pilot workload](VALIDATION.md#performance-and-curve-stress-pilots),
 two threads helped AC0, while eight threads slowed conditional AC1.
 The best choice depends on the number of paths, curve and hardware.
 
+## Bond pricing and portfolio rollover
+
+The [market generator](../openirm/market.py) computes the deterministic
+log-price coefficients and the two factor loadings once per batch. With
+enough paths, it prices one row per maturity across paths. Subtraction
+and exponentiation reuse the new matrix product. A transposed view keeps
+the public shape `(paths, term)`. Each date owns its price storage, so
+retaining one date while the generator advances is safe.
+
+The two [bond ladders](../openirm/bonds.py) store face amounts separately.
+At the start of a period, purchases and new debt use the longest quoted
+price. At the close, the oldest positions settle at par and each new
+trade has one period less to maturity. The survivors use the first
+`term - 1` closing prices. The vector layout removes the shortest vector
+and appends the trade by reference. Traces can read a single maturity
+directly. Only the closing balance needs full face matrices.
+
+The [configured tenor](CONFIGURATION.md#bond-maturities) determines the
+width. The layout is selected for each actual batch, including a short
+final batch, independently of worker count.
+
+| Quoted maturities | Use maturity vectors starting at |
+| --- | ---: |
+| 2–16 | 512 paths |
+| 17–129 | 1,024 paths |
+| 130 or more | Use the path-by-maturity matrix at all batch sizes |
+
+These are execution heuristics. For small batches, one matrix reduction
+is cheaper than many short vector operations. The matrix path also covers
+very wide portfolios, including daily history. For up to 128 surviving
+positions the vector calculation follows NumPy's contiguous reduction
+order. It sums short rows in sequence, or combines eight partial sums
+pairwise and adds the remainder. Wider rows use NumPy's native recursive
+reduction. This avoids changes in later trades caused by rounding in a
+different summation order. Exact replay across all numerical libraries
+and hardware is still implementation-dependent.
+
+Use the [timing example](../examples/parallel_scr.py) to compare a default
+run with another supported grid on your machine. Changing the grid also
+changes the model, so compare implementations on the same grid.
+
+```sh
+python examples/parallel_scr.py --workers 8
+python examples/parallel_scr.py --workers 8 --dt 0.5 --bond-years 2.5
+```
+
+See the [comparison with the previous implementation](VALIDATION.md#bond-portfolio-validation)
+for timing and numerical checks. The optimization requires only NumPy
+and leaves the estimator, random streams and accounting equations unchanged.
+
 ## Running with processes
 
 Use the [guarded Python example](../README.md#parallel-simulations) or
@@ -95,7 +145,7 @@ include both whole-row and inner-batch scheduling.
 | 6.2 | Implemented a process pool across scenarios and inner batches. | Extend the measurements to large file-based studies, peak memory and additional platforms. |
 | 6.3 | Reduce the cost of the benchmark NSS refit and evaluate direct PCA stresses separately. | Check fitted curves, the long end and capital using the [comparison below](#how-to-stress-the-curve). |
 | 6.4 | Reuse prepared valuations for repeated conditional studies. | Measure the break-even point for saving, validating and reloading prepared states. |
-| 6.5 | Profile again, then consider compiled CPU kernels for the remaining bottlenecks. | Include compilation time, numerical drift, installation cost and performance across supported platforms. |
+| 6.5 | Implemented [NumPy bond pricing and portfolio rollover](#bond-pricing-and-portfolio-rollover). | Profile again before considering compiled kernels. Include compilation time, numerical drift, installation cost and performance across platforms. |
 | 6.6 | Partition independent scenarios or dates across machines. | Verify complete, duplicate-free scenario coverage, deterministic aggregation, failure recovery and transfer cost. |
 
 Start 6.1 with the pilot settings, then vary dates, seeds, sample sizes,

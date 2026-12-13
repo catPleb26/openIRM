@@ -251,8 +251,14 @@ across batches in memory.
   default. Set `discretization_scheme` to `"OUexact"` or `"euler"` for
   comparisons. Both approximate the integrated rate. The default `dt=0.25`
   can be changed to any reciprocal integer, with a matching P and Q grid.
-* The MATLAB input files specify three-year bonds, a 20% AC0 stock target
-  and 10% P and AC1 targets, with 65- and 70-year runoff horizons respectively.
+* The default [bond portfolio](docs/CONFIGURATION.md#bond-maturities)
+  uses three-year bonds with quarterly steps. A new trade has 12 quarters
+  to maturity. At each close, 11 maturity buckets remain in each of the
+  held and issued portfolios. NumPy selects the
+  [array layout](docs/OPTIMIZATION.md#bond-pricing-and-portfolio-rollover)
+  automatically for each batch.
+* The default stock targets are 20% for AC0 and 10% for P and AC1, with
+  65- and 70-year runoff horizons for AC0 and AC1 respectively.
   The first-period mass-lapse retention replaces ordinary retention for
   nonmaturing survivors. Base lapse applies in later periods.
 * Use `Model.load(day, Parameters(...))` to change policy and management
@@ -262,7 +268,7 @@ across batches in memory.
 ```python
 from openirm import Model, Parameters
 
-model = Model.load("2022-10-15", Parameters(dt=0.25))
+model = Model.load("2022-10-15", Parameters(dt=0.25, bond_years=3))
 row = next(model.outer(1, seed=42))
 _, book = model.business()
 valuation = model.at_one(row, book)
