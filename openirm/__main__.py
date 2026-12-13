@@ -69,6 +69,12 @@ def main():
             help="Validate and resume the experiment named by --output-filename",
         )
         cmd.add_argument("--n-workers", type=int, default=1)
+        cmd.add_argument(
+            "--backend",
+            choices=("thread", "process"),
+            default="thread",
+            help="Parallel backend for multiple workers. One worker always runs serially.",
+        )
         cmd.add_argument("--seed", type=int, default=42)
         cmd.add_argument(
             "--config", dest="parameters", help="Single-row model parameter CSV"

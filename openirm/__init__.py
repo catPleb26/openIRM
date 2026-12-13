@@ -21,6 +21,7 @@ from .fitting import (
 )
 from .inputs import trading_days
 from .market import Market
+from .parallel import process_pool
 from .pca import YieldPCA, fit_source_pca, fit_yield_pca
 from .reporting import TRACE_GROUPS, Analysis, Reporting, trace_fields
 from .risk import RiskParameters, risk_quantiles
@@ -51,6 +52,7 @@ __all__ = [
     "generateData_openIRM",
     "load_metadata",
     "p_simulation",
+    "process_pool",
     "q_simulation",
     "risk_quantiles",
     "scr_from_samples",

@@ -7,7 +7,7 @@ name = "openirm"
 version = "0.1.0"
 description = "Native Python implementation of the openIRM life insurer"
 requires-python = ">=3.10"
-dependencies = ["numpy>=1.24", "scipy>=1.10"]
+dependencies = ["numpy>=1.24", "scipy>=1.10", "threadpoolctl>=3.1"]
 license = {file = "LICENSE"}
 
 [project.optional-dependencies]

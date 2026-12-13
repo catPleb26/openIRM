@@ -5,6 +5,7 @@ import argparse
 import numpy as np
 
 from openirm import Analysis, Model
+from openirm.parallel import execution
 from openirm.pca import CURVE_STRESSES, DEFAULT_CURVE_STRESS
 
 
@@ -14,9 +15,9 @@ def print_header():
     )
 
 
-def check(valuation, n, label):
+def check(valuation, n, label, pool="thread"):
     analysis = Analysis()
-    samples = valuation.sample(n, analysis=analysis)
+    samples = valuation.sample(n, analysis=analysis, backend=pool)
     analysis.diagnostics.assert_identities()
     direct, indirect = samples["direct"], samples["indirect"]
     diff = direct - indirect
@@ -41,14 +42,17 @@ def main():
     parser.add_argument(
         "--curve-stress", choices=CURVE_STRESSES, default=DEFAULT_CURVE_STRESS
     )
+    parser.add_argument("--backend", choices=("thread", "process"), default="thread")
+    parser.add_argument("--n-workers", type=int, default=1)
     args = parser.parse_args()
     print("Conditional curve method", args.curve_stress)
     print_header()
-    for year in range(2016, 2024):
-        model = Model.load(f"{year}-10-15", {"curve_stress": args.curve_stress})
-        check(model.at_zero(), 8192, "AC0")
-        row = next(model.outer(1))
-        check(model.at_one(row, model.business()[1]), 8192, "AC1")
+    with execution(args.n_workers, args.backend) as pool:
+        for year in range(2016, 2024):
+            model = Model.load(f"{year}-10-15", {"curve_stress": args.curve_stress})
+            check(model.at_zero(), 8192, "AC0", pool)
+            row = next(model.outer(1))
+            check(model.at_one(row, model.business()[1]), 8192, "AC1", pool)
 
 
 if __name__ == "__main__":

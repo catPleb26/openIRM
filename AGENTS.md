@@ -20,6 +20,7 @@ Keep them runnable with bundled inputs and no MATLAB installation.
 ```sh
 python -m pytest -q
 python tools/validate_capital.py
+python tools/validate_capital.py --backend process --n-workers 4
 ```
 
 - Add a regression test for each fix. For new calculations, include a small

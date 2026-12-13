@@ -55,8 +55,9 @@ conditional expectation**. Individual paths can differ substantially. See
 [validation results](docs/VALIDATION.md) and the [correction log](docs/MIGRATION.md).
 
 Run `python tools/validate_capital.py` for the 16 date-based checks using
-only the bundled inputs. [GitHub Actions](.github/workflows/ci.yml) runs
-these checks and the test suite as independent jobs on every push and
+only the bundled inputs. Add `--backend process --n-workers 4` to repeat
+them with spawned workers. [GitHub Actions](.github/workflows/ci.yml) runs
+both configurations and the test suite on every push and
 pull request. The [migration tools](tools/migration/README.md)
 cover conversion, archived MATLAB comparisons and nine additional stress cases.
 
@@ -93,7 +94,36 @@ to `results/` by default. Choose a directory with `output_path` and an
 optional filename stem with `output_filename`. Use a separate stem for each
 run. Reusing a completed stem can replace its files.
 
-Equivalent command-line examples are
+### Parallel simulations
+
+The default is serial. With multiple workers, `backend="thread"` preserves
+the previous behavior. Choose `backend="process"` for CPU-heavy simulations.
+For example, run a nested calculation from the command line with
+
+```sh
+python -m openirm scr --trading-day 2022-10-15 --n-outer 16 --n-inner 1024 --n-ac0 4096 --backend process --n-workers 4
+```
+
+In Python, pass `backend="process", n_workers=4` to a single call, or
+reuse workers across calls as below. Save the code in a Python file and
+guard the entry point so spawned workers can safely import it.
+
+```python
+from openirm import compute_SCR, process_pool
+
+if __name__ == "__main__":
+    with process_pool(4) as pool:
+        for day in ("2022-10-15", "2022-10-16"):
+            print(day, compute_SCR(day, 16, 1024, 4096, backend=pool))
+```
+
+One pool handles both AC0 batches and conditional AC1 valuations. When
+there are fewer scenarios than workers, large inner simulations can use
+the spare workers. Startup can outweigh the saving on a small job. See
+[worker selection and scheduling](docs/OPTIMIZATION.md#running-with-processes)
+and the [runnable timing example](examples/parallel_scr.py).
+
+### Command-line examples
 
 ```sh
 python -m openirm p_simulation --trading-day 2022-10-15 --n-outer 5 --output-filename example
@@ -245,7 +275,8 @@ Trace arrays are indexed by period, then path. Use `sample` for larger
 valuations. It streams market dates in batches of up to 2,048 paths.
 The closed-book projection precomputes decrement-weighted initial wealth
 and premiums so it needs only two accumulation factors per path.
-Workers share input data and process separate batches or outer rows.
+For `valuation.sample` and `model.outer`, use `workers=4, backend="process"`
+or pass `backend=pool` inside the same guarded block.
 The [optimization plan](docs/OPTIMIZATION.md) covers worker selection,
 curve fitting and proposed performance experiments.
 

@@ -127,6 +127,63 @@ Restoring the prototype's multiplication order in the integral of the
 forward shock eliminated the difference. The tables and paper use the
 integrated implementation.
 
+## Process backend
+
+All 148 tests passed locally on Windows. The
+[process tests](../tests/test_parallel.py) use spawned workers and
+check bounded submission, ordered P records, both AC0 and AC1 sample
+arrays, diagnostics, unequal batch sizes and worker failures. A historical
+opening portfolio exposed a rounding issue during development. Serializing
+the columns separately changed the stride of the count array and the
+order of the reserve dot product. The packaged implementation transfers
+the interleaved accounts together. The 8,192-path AC0 regression for
+2022-10-15 checks exact agreement of both arrays and the diagnostics.
+
+The [recovery tests](../tests/test_reproducibility.py) interrupt a file
+run and change backend and worker count when resuming. They compare the
+hashes and bytes of saved draws, traces and diagnostics with uninterrupted
+serial output. These cover a named scenario, mixed inner counts and
+switching from whole scenarios to indexed inner batches.
+
+On Windows, the serial and four-process capital validators produced
+identical printed results on all eight dates with direct PCA. The largest
+absolute paired statistic across AC0 and AC1 was 1.632. The four-process
+legacy run reached 1.576. All cases passed the same pathwise identities
+and four-standard-error check. The nine MATLAB stress cases, 22 archived
+estimate comparisons and 2,676 opening portfolios also passed.
+
+### End-to-end timing
+
+On 13 December 2026 the [timing example](../examples/parallel_scr.py) ran
+on Windows, Ryzen AI 7 350 (eight physical cores, battery power), CPython
+3.14.7, NumPy 2.5.5 and SciPy 1.18.1. It used eight spawned workers and one
+OpenBLAS thread per process, including the caller. Each in-memory SCR used
+the bundled 2022-10-15 opening, seed 42, 4,096 AC0 paths, quarterly exact
+sampling, direct PCA with 10-year forward shock decay and both estimators.
+Both SCR results matched the serial calculation exactly on every repeat.
+
+| Outer × inner | Serial seconds | First process call | Reused pool seconds | Speedup with reuse |
+| --- | ---: | ---: | ---: | ---: |
+| 16 × 1,024 | 5.266 (5.256–5.312) | 5.526 | 1.155 (1.149–1.251) | 4.56× |
+| 2 × 8,192 | 3.575 (3.557–3.750) | 4.650 | 1.106 (1.071–1.209) | 3.23× |
+| 64 × 1,024 | 18.168 (18.050–18.326) | 7.279 | 3.013 (3.009–3.036) | 6.03× |
+
+Serial and reused times are medians and ranges of three runs. Each first
+call is one observation including worker startup and excluding shutdown.
+The two-row case distributes eight inner batches. The others distribute
+whole AC1 scenarios. No files or traces were requested. The first call
+was slower than serial on both smaller jobs. CPU power, BLAS settings,
+reporting and memory pressure can change these comparisons. The small
+counts test execution and cannot establish the accuracy of the tail estimate.
+
+Set `OPENBLAS_NUM_THREADS=1` before starting Python to repeat the timings.
+
+```sh
+python examples/parallel_scr.py --workers 8
+python examples/parallel_scr.py --workers 8 --outer 2 --inner 8192
+python examples/parallel_scr.py --workers 8 --outer 64
+```
+
 ## Available capital
 
 The table shows means in billions of model currency units. Each AC0 run and
@@ -278,6 +335,8 @@ for each method from the repository root. They use only the bundled inputs.
 python -m pytest -q
 python tools/validate_capital.py
 python tools/validate_capital.py --curve-stress nss_legacy
+python tools/validate_capital.py --backend process --n-workers 4
+python tools/validate_capital.py --backend process --n-workers 4 --curve-stress nss_legacy
 ```
 
 For the nine stress cases, input checks and archived output comparisons,

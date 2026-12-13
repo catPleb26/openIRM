@@ -19,6 +19,18 @@ class Portfolio:
     bonus: np.ndarray
     premium: np.ndarray  # per period, per policy
 
+    def __reduce__(self):
+        # Historical accounts are columns of one C-order matrix. Pickling
+        # them individually makes them contiguous and changes the reduction
+        # order in reserve and the guaranteed-account audit.
+        columns = tuple(vars(self).values())
+        if all(
+            c.dtype == self.count.dtype and c.strides == (len(columns) * c.itemsize,)
+            for c in columns
+        ):
+            return _portfolio_from_rows, (np.column_stack(columns),)
+        return type(self), columns
+
     @property
     def reserve(self):
         return self.count @ (self.guaranteed + self.bonus)
@@ -27,6 +39,10 @@ class Portfolio:
         return np.maximum(
             1, np.ceil((self.exit_age - self.age) * p.periods - 1e-10)
         ).astype(int)
+
+
+def _portfolio_from_rows(rows):
+    return Portfolio(*rows.T)
 
 
 def _ages(rng, n, mean, sd, low, high):
