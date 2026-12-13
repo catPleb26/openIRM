@@ -193,11 +193,13 @@ def _advance(pop, k, n, rng, year, p, growth, replay):
     old = pop.book
     pop = replace(pop, keys=keys, book=replace(old, age=old.age + p.dt))
     if n:
-        pop = _join(pop, _draw(rng, n, p, year + k * p.dt, new=True), replay)
+        entry_year = year + (k if replay else k - 1) * p.dt
+        entrants = _draw(rng, n, p, entry_year, new=True)
+        if not replay:
+            entrants.book = replace(entrants.book, age=entrants.book.age + p.dt)
+        pop = _join(pop, entrants, replay)
     book = pop.book
     age = book.age - p.dt
-    if not replay:
-        age[len(old.age) :] += p.dt
     if replay:
         # MATLAB indexes mortality one day ahead for new representatives.
         age[pop.entered] += 2 * p.dt
@@ -225,6 +227,18 @@ def _advance(pop, k, n, rng, year, p, growth, replay):
     ), flow
 
 
+_FLOWS = (
+    "premium",
+    "death",
+    "surrender",
+    "maturity",
+    "contribution",
+    "new_loan",
+    "repayment",
+    "surplus",
+)
+
+
 def _step(pop, balance, prev, end, k, n, rng, year, p, growth, replay):
     if k % 365 == 1:
         growth = float(p.growth(balance.free, pop.book.reserve))
@@ -237,12 +251,16 @@ def _step(pop, balance, prev, end, k, n, rng, year, p, growth, replay):
         p,
         outer=True,
         declared_growth=growth,
+        diagnostics=True,
+        trace=_FLOWS,
     )
     closing = Balance(*(val[0] for val in vars(result.closing).values()))
-    return updated, closing, growth
+    result.diagnostics.assert_identities()
+    flows = {name: result.trace[name][0, 0] for name in _FLOWS}
+    return updated, closing, growth, flows
 
 
-def _snapshot(pop, b, prices, day, observed, curve, growth, n):
+def _snapshot(pop, b, prices, day, observed, curve, growth, n, flows=None):
     book = pop.book
     price = prices.bonds[0, :-1]
     assets = b.assets(price)
@@ -267,6 +285,7 @@ def _snapshot(pop, b, prices, day, observed, curve, growth, n):
         "entrants": n,
         "growth": growth,
         "error": error,
+        **(flows or dict.fromkeys(_FLOWS, 0.0)),
     }
     return (
         summary,
@@ -441,6 +460,7 @@ def _initial(config, initial, rng, year, prices):
         )
         return pop, b
     book, b = initial
+    book = Portfolio(*(np.asarray(x, dtype=float) for x in vars(book).values()))
     values = np.stack(list(vars(book).values()))
     if (
         values.ndim != 2
@@ -492,6 +512,7 @@ def generate_history(
             or arrivals is not None
             or config.seed != 2016
             or p.portfolio_size != 600000
+            or not p.new_business
         ):
             raise ValueError(
                 "Replay requires the original population and random inputs"
@@ -501,6 +522,8 @@ def generate_history(
         rng.set_state(("MT19937", state[:-1], int(state[-1]), 0, 0))
         arrivals = np.loadtxt(DATA / "history_arrivals.csv", dtype=int)
     if arrivals is not None:
+        if not p.new_business:
+            raise ValueError("Arrival counts conflict with disabled new business")
         arrivals = np.asarray(arrivals)
         if (
             arrivals.ndim != 1
@@ -579,11 +602,13 @@ def generate_history(
                 raise ValueError("Missing daily arrival count")
             n = int(arrivals[k - 1]) if arrivals is not None else _business(config, k)
             draws = rng if replay else np.random.default_rng([config.seed, 2, k])
-            pop, b, growth = _step(
+            pop, b, growth, flows = _step(
                 pop, b, prev, end, k, n, draws, year, p, growth, replay
             )
             label = day if replay else tomorrow
-            batch.append(_snapshot(pop, b, end, label, tomorrow, when, growth, n))
+            batch.append(
+                _snapshot(pop, b, end, label, tomorrow, when, growth, n, flows)
+            )
             if (label + timedelta(days=1)).month != label.month:
                 _publish_month(root, info, batch, pop, rng)
                 batch = []
@@ -608,3 +633,51 @@ def generate_history(
     info.update(complete=True, summary_sha256=_hash_file(root / "summary.csv"))
     _save(root, info)
     return History(root)
+
+
+def as_history(value):
+    if value is None or isinstance(value, History):
+        return value
+    return History(value)
+
+
+def projection_base(history):
+    if history is None:
+        return None
+    return Parameters(guarantee=history.info["spec"]["parameters"]["guarantee"])
+
+
+def valuation_opening(history, day, p, market):
+    """Preserve saved amounts, aggregating daily market values to projection buckets."""
+    book, b, price, row = history.snapshot(day)
+    book = replace(book, premium=book.premium * 365 * p.dt)
+    assets = row["assets"]
+    total = b.free + book.reserve
+    ratios = {
+        "piinitial": b.stock / assets if assets else 0.0,
+        "cashinitial": b.cash / assets if assets else 0.0,
+        "L_initial": row["loans"],
+        "L_prior_initial": b.bridge,
+        "zeta_gamma": b.free / total / p.gamma if total else 0.0,
+        "zeta_psi": (b.free + b.equity) / assets / p.psi if assets else 0.0,
+    }
+    values = (np.stack([b.bonds, b.issued]) * price)[:, ::-1]
+    prices = market.bond(0, np.arange(1, p.term) * p.dt)
+    updates = {
+        name: getattr(p, name) for name in ratios if getattr(p, name) is not None
+    }
+    if updates:
+        ratios.update(updates)
+        b = opening(book, ratios, values, prices, p)
+    else:
+
+        def aggregate(ladder):
+            return (
+                np.array([chunk.sum() for chunk in np.array_split(ladder, p.term - 1)])[
+                    ::-1
+                ]
+                / prices
+            )
+
+        b = replace(b, bonds=aggregate(values[0]), issued=aggregate(values[1]))
+    return book, b, ratios

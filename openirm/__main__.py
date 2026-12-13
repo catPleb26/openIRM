@@ -9,6 +9,7 @@ from pathlib import Path
 from .api import AC0_simulation, compute_SCR, p_simulation, q_simulation
 from .calibration import calibrate
 from .config import read_config
+from .history import History, HistoryConfig, generate_history
 from .market import CALIBRATIONS
 from .reporting import Reporting
 
@@ -84,6 +85,7 @@ def main():
         cmd.add_argument(
             "--log-file", help="Append progress events to a JSON Lines file"
         )
+        cmd.add_argument("--history-inputs")
         cmd.add_argument("--market-inputs", default=argparse.SUPPRESS)
         cmd.add_argument("--dt", type=float, default=argparse.SUPPRESS)
         cmd.add_argument(
@@ -113,6 +115,20 @@ def main():
     inputs.add_argument("--observations", help="CSV of joint risk factor observations")
     inputs.add_argument("--targets", help="JSON overrides for marginal targets")
 
+    history = commands.add_parser(
+        "history", help="Generate or verify historical portfolios"
+    )
+    actions = history.add_subparsers(required=True)
+    create = actions.add_parser("generate")
+    create.set_defaults(run=generate_history)
+    create.add_argument("--observations", required=True)
+    create.add_argument("--output-path", required=True)
+    create.add_argument("--config", help="JSON overrides to historical parameters")
+    create.add_argument("--market-inputs", default=argparse.SUPPRESS)
+    create.add_argument("--resume", action="store_true")
+    verify = actions.add_parser("validate")
+    verify.add_argument("--history-inputs", required=True)
+    verify.set_defaults(run=History)
     # The published executable accepts INPUT_name value pairs.
     args = vars(
         parser.parse_args(
@@ -124,6 +140,22 @@ def main():
     )
     run = args.pop("run")
     try:
+        if run == History:
+            print(json.dumps(History(args["history_inputs"]).validate()))
+            return
+        if run == generate_history:
+            filename = args.pop("config")
+            settings = (
+                json.loads(Path(filename).read_text(encoding="utf-8-sig"))
+                if filename
+                else {}
+            )
+            try:
+                config = HistoryConfig.from_preset(**settings)
+            except TypeError as exc:
+                parser.error(str(exc))
+            print(generate_history(config, **args).path)
+            return
         if run == calibrate:
             print(run(**args))
             return

@@ -124,6 +124,11 @@ def specification(
         "opening_balance_sha256": _hash_arrays(vars(model.balance).values()),
         "tables_sha256": _hash_arrays(tables()),
     }
+    if model.history_id:
+        inputs["history"] = {
+            "id": model.history_id,
+            "date_convention": "preceding" if model.history_replay else "observed",
+        }
     if p.pca_sha256 is not None:
         inputs["market_files"]["pca.json"] = p.pca_sha256
     if p_file is not None:
