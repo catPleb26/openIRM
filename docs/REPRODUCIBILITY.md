@@ -31,7 +31,7 @@ print(scr)
 ```
 
 If interrupted, repeat the call with the **same settings** and
-`resume=True`. A different worker count is fine. If the run already
+`resume=True`. Worker count and backend can change. If the run already
 finished, this verifies the outputs and returns the saved result.
 
 ```python
@@ -56,7 +56,7 @@ python -m openirm scr --trading-day 2022-10-15 --n-outer 3 --n-inner 8 --n-ac0 3
   position in the date list. Pass the same stem, dates and settings with
   `resume=True` to verify completed stages, resume interrupted stages and
   start the remaining stages.
-- Resume can change worker count, progress callback, logging destination
+- Resume can change worker count, backend, progress callback, logging destination
   and Q CSV publication frequency. A new seed, method, sample size, model,
   reporting selection, scheme, calibration, software fingerprint or P file
   requires a fresh run. The whole P CSV is fingerprinted, including order.
@@ -78,6 +78,14 @@ unfinished inner row are recomputed. Memory use for means and pooled
 statistics follows the [diagnostics guide](DIAGNOSTICS.md). Reserve disk
 space for the checkpoint alongside the final files, particularly when
 saving full path traces.
+
+With the [process backend](OPTIMIZATION.md#running-with-processes), only
+the coordinator updates the journal, writes files and invokes progress
+callbacks. Resume can switch between whole scenarios and inner batches as
+the number of remaining rows changes. A partial AC1 row is always replayed
+from its first batch. Use a fresh pool after a worker process crashes.
+As with any code update, a checkpoint from a different source fingerprint
+requires the original software to resume it.
 
 The checkpoint contains numeric arrays and JSON with per-unit SHA-256
 checksums. Resume checks the recorded settings, journal identity, unit
@@ -161,7 +169,7 @@ simulation file. The manifest contains the following fields.
 | `specification` | Stage, valuation date, seed, counts, methods, scheme, resolved parameters, reporting options and stream conventions |
 | `specification.inputs` | Effective market and selected rate and curve dates, hashes of calibration files (including [custom PCA](CALIBRATION.md) when configured), opening book, opening balance and tables. AC1 also records the input CSV and year-one book hashes |
 | `specification.software` | Python, NumPy, SciPy, openIRM version, source hash, operating system and machine architecture |
-| `attempts` | UTC start time, worker count, resume flag, Git commit when available and Q publication settings |
+| `attempts` | UTC start time, worker count, effective backend (`serial`, `thread` or `process`), resume flag, Git commit when available and Q publication settings |
 | `units` | Counts of committed batches or rows when the attempt ended |
 | `outputs` | File names and SHA-256 digests of completed CSVs and reports |
 | `scr` | Final capital requirements for a completed SCR run |

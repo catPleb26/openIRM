@@ -8,8 +8,8 @@ pass. Direct PCA with a 10-year forward shock decay is now the default
 for new simulations. The original refit is available as `nss_legacy`.
 The [research note](curve-stress/curve-stress.pdf) and
 [experiment](curve-stress/README.md) document this part of step 6.3.
-The other performance changes below remain proposals. The simulator
-defaults to one worker.
+The [process backend](../openirm/parallel.py) implements step 6.2.
+The simulator still defaults to one worker.
 
 ## What already saves time
 
@@ -17,7 +17,7 @@ defaults to one worker.
   flows once per closed book and stress. Only two accumulation factors
   vary by market path. Both estimators use the same paths.
 * [Simulation](../openirm/simulation.py) streams market dates, vectorizes
-  across paths and uses batches of up to 2,048. Optional threads work on
+  across paths and uses batches of up to 2,048. Threads or processes work on
   batches or independent conditional valuations. A single batch cannot
   use additional batch workers.
 * [SCR](../openirm/api.py) can retain just the conditional means when
@@ -29,12 +29,70 @@ On the [pilot workload](VALIDATION.md#performance-and-curve-stress-pilots),
 two threads helped AC0, while eight threads slowed conditional AC1.
 The best choice depends on the number of paths, curve and hardware.
 
+## Running with processes
+
+Use the [guarded Python example](../README.md#parallel-simulations) or
+`--backend process --n-workers 4` on any simulation CLI command. The
+backend is an execution setting, independent of the model parameter CSV.
+
+| API | Worker arguments | Units of work |
+| --- | --- | --- |
+| `Model.outer`, `Valuation.sample` | `workers=4, backend="process"` | Physical P batches or prepared Q batches |
+| `p_simulation`, `AC0_simulation` | `n_workers=4, backend="process"` | P or AC0 batches, with optional reports and checkpoints |
+| `q_simulation` | `n_workers=4, backend="process"` | Whole AC1 scenarios or a queue of inner batches |
+| `compute_SCR` | `n_workers=4, backend="process"` | One pool shared by AC0 and AC1. The coordinator generates P serially |
+| `generateData_openIRM` | Existing `n_workers` argument and `backend="process"` | One pool across P, Q and all dates |
+
+Inside a `with process_pool(4) as pool:` block, pass `backend=pool` to
+reuse the same workers across calls. Omit the optional worker count. For
+`generateData_openIRM` pass the matching count. Workers start lazily.
+One worker always runs serially. With several workers, omitting the
+backend retains threads. The process backend uses Python's spawn method
+on all platforms. Run from an importable script with a guarded entry point
+or the CLI. Interactive interpreters can fail to start workers.
+
+### Scheduling and reproducibility
+
+* With at least as many unfinished AC1 rows as workers, a task prepares and
+  values one entire row. In-memory SCR returns only the conditional means
+  to the coordinator. File runs transfer samples and any requested reports.
+* If fewer rows remain at dispatch and at least one needs multiple native
+  batches, the coordinator prepares each valuation once. It submits
+  `(scenario, batch)` work to one queue shared across those rows. This
+  avoids nested pools. The choice is made once per stage or resume.
+  Uneven row sizes can still leave workers idle.
+* A native batch has up to 2,048 paths. Subdividing it would change how the
+  generator consumes random numbers. Ordered collection preserves the
+  original scenario IDs, batch indices and final short batch. Each row's
+  actual draws are concatenated before taking its mean. A single batch in
+  isolation cannot benefit from more workers.
+* Workers receive the caller's model or prepared valuation. The bundled
+  historical portfolio retains its strided columns during serialization so
+  reserve calculations keep the same reduction order. Each child limits
+  supported BLAS libraries to one thread with `threadpoolctl`. The caller's
+  BLAS settings are unchanged.
+* At most one task per worker is outstanding on each map. Only the
+  coordinator writes checkpoints and reports, in input order. See
+  [recovery](REPRODUCIBILITY.md#what-survives-an-interruption). Processes
+  have separate memory. Budget for model copies, serialization, traces and
+  retained output samples. Full reports and frequent Q CSV rewrites can
+  dominate a large run.
+
+### Choosing a worker count
+
+Start with serial execution for short jobs. Try four processes for longer
+runs, then benchmark the physical and logical core counts with your real
+outputs. Standalone P is often faster serially because moving its records
+between processes is relatively expensive. Compare first-call and reused
+pool timings separately. The [measurements](VALIDATION.md#process-backend)
+include both whole-row and inner-batch scheduling.
+
 ## Phase 6. Faster execution
 
 | Step | Work | Evidence to collect |
 | --- | --- | --- |
 | 6.1 | Build a reproducible benchmark suite for AC0, P, AC1 and full SCR. | Separate curve stress, runoff, projection and output. Record time, peak memory, attempts per fit and objective evaluations. |
-| 6.2 | Add an optional process pool across outer scenarios. | Compare serial, thread and process execution, including Windows startup and reuse. Check draws, order and recovery. |
+| 6.2 | Implemented a process pool across scenarios and inner batches. | Extend the measurements to large file-based studies, peak memory and additional platforms. |
 | 6.3 | Reduce the cost of the benchmark NSS refit and evaluate direct PCA stresses separately. | Check fitted curves, the long end and capital using the [comparison below](#how-to-stress-the-curve). |
 | 6.4 | Reuse prepared valuations for repeated conditional studies. | Measure the break-even point for saving, validating and reloading prepared states. |
 | 6.5 | Profile again, then consider compiled CPU kernels for the remaining bottlenecks. | Include compilation time, numerical drift, installation cost and performance across supported platforms. |
@@ -47,12 +105,9 @@ Projection time grows with the inner sample count. Report repeated runs
 and dispersion on the same machine, including CPU, software versions,
 power mode, BLAS settings and worker count. Avoid timing assertions in CI.
 
-For 6.2, initialize read-only model inputs and the portfolio once per
-process. Start with four processes and one BLAS thread each. Keep inner
-batches serial, schedule rows as workers become free and bound the queue
-and reorder buffer. Let the coordinator write outputs in input order.
-Retain the one-worker path for small jobs. Rebenchmark process counts
-after any change to the curve algorithm.
+For 6.2, measure the cost of serializing inputs per task before adding a
+worker-local input cache. Such a cache would need to distinguish changes
+of date, book, calibration and parameters across uses of the same pool.
 
 For 6.4, callers can already reuse the valuation returned by
 `model.at_one(row, book)` for new inner samples with different seeds.
