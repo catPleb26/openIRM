@@ -184,6 +184,59 @@ python examples/parallel_scr.py --workers 8 --outer 2 --inner 8192
 python examples/parallel_scr.py --workers 8 --outer 64
 ```
 
+## Bond portfolio validation
+
+The [bond tests](../tests/test_bonds.py) cover redemption at par, purchase
+and issue amounts, every maturity in the trace, independent price frames
+and the [layout selection boundaries](OPTIMIZATION.md#bond-pricing-and-portfolio-rollover).
+All 174 tests passed on Windows, including 26 bond cases.
+
+On 13 December 2026 a separate comparison against `b4d111c` checked bond
+terms from 2 through 131 steps. Prices for 2022-10-15 agreed exactly at
+512, 1,024, 1,027 and 2,048 paths (seed 333, three quarterly steps).
+Three successive rolls and valuations per term also agreed (seed 42).
+Eleven grid configurations from annual to 24 steps per year reproduced
+the P records, AC0 and AC1 draws, selected traces and AC1 closing balances.
+Each used a synthetic book on 2022-10-15, seed 42, 1,025 P paths, 2,051
+AC0 paths and 1,025 AC1 paths conditional on the last P record.
+
+For the [eight dates below](#available-capital) the default three-year
+quarterly structure reproduced all 262,144 individual estimates bit for
+bit on this machine (eight dates × two stages × two estimators × 8,192
+paths). This compares each estimator with its own previous output.
+The separate paired comparison of direct and indirect means passed
+without changing the four-standard-error threshold. The largest absolute
+statistic was 1.632 with direct PCA and 1.576 with the legacy NSS fit.
+Serial and four-process direct PCA reports were identical. The nine MATLAB
+stress cases and 22 archived estimate comparisons passed. The full
+[daily replay](HISTORY_VALIDATION.md) matched all 2,676 published states
+within the existing tolerances, including both maturity baskets.
+
+### Time saved on a complete SCR calculation
+
+The before and after runs used the same Windows machine and software
+as the [process benchmark](#end-to-end-timing), with one OpenBLAS thread
+per process. Each run used the 2022-10-15 opening, seed 42, exact sampling,
+4,096 AC0 paths, three-year quarterly bonds, direct PCA and both estimators.
+For each worker count, both versions first ran a 16 × 128 warm-up. Timed
+pairs alternated which version ran first. All SCR results agreed exactly.
+
+| Workers | Outer × inner | Before, seconds | After, seconds | Time saved |
+| ---: | --- | ---: | ---: | ---: |
+| Serial | 16 × 1,024 | 5.254 (5.017–5.414) | 4.588 (4.434–4.720) | 12.7% |
+| Serial | 2 × 8,192 | 3.821 (3.764–4.227) | 3.096 (3.030–3.712) | 19.0% |
+| 8 | 16 × 1,024 | 1.243 (1.129–1.319) | 1.093 (1.078–1.127) | 12.0% |
+| 8 | 2 × 8,192 | 1.223 (1.201–1.313) | 1.077 (1.018–1.163) | 11.9% |
+| 8 | 64 × 1,024 | 3.310 (3.235–3.540) | 2.820 (2.710–2.899) | 14.8% |
+| 16 | 64 × 1,024 | 2.129 (2.100–2.422) | 1.843 (1.804–2.041) | 13.4% |
+
+Times are medians with observed ranges over four pairs in serial and six
+pairs with a reused process pool. Savings use unrounded medians. These
+in-memory runs exclude worker startup, checkpoints and reports. The
+observed savings depend on batch size, maturity count and hardware.
+Small runs measure performance and give limited information about the
+99.5% quantile.
+
 ## Available capital
 
 The table shows means in billions of model currency units. Each AC0 run and

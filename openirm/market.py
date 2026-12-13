@@ -8,6 +8,7 @@ import numpy as np
 from scipy.linalg import expm
 from scipy.special import roots_legendre
 
+from .bonds import use_maturity_vectors
 from .inputs import DATA, calibration, numeric_rows, parse_day
 
 if TYPE_CHECKING:
@@ -241,6 +242,7 @@ def scenarios(
     det_int = np.diff(m.integrated_shift(times))
     base = m.log_base(times[:, None], tenors)
     weight = loading(a[:, None], tenors)
+    by_maturity = use_maturity_vectors(n, term)
     if scheme == "euler":
         decay = 1 - a * dt
         vol = np.array([m.beta_x, m.beta_y])
@@ -285,7 +287,15 @@ def scenarios(
                 discount = discount * np.exp(-integral)
             rate = new_rate
         with np.errstate(over="ignore"):
-            bonds = np.exp(base[k] - factors @ weight)
+            if by_maturity:
+                # Each maturity is contiguous across paths. Only reuse the
+                # current product, since callers may retain earlier prices.
+                grid = weight.T @ factors.T
+                np.subtract(base[k, :, None], grid, out=grid)
+                np.exp(grid, out=grid)
+                bonds = grid.T
+            else:
+                bonds = np.exp(base[k] - factors @ weight)
         if measure == "P" and any(
             not np.isfinite(v).all() or np.any(v <= 0) for v in (stock, discount, bonds)
         ):

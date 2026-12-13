@@ -72,6 +72,35 @@ dt,bond_years,pimin,pimax,target,ac0_target,q_target,new_business
   AC1 for Q unless the caller selects AC0. The supported asset model is
   `model_choice=2fhw`.
 
+## Bond maturities
+
+The default is a three-year zero-coupon bond and a quarterly projection.
+Set `bond_years` and `dt` in Python or a parameter CSV. The model converts
+years to steps after applying any `dt` override. The ratio must be an
+integer of at least two. P and Q must use the same grid.
+
+| Projection | `dt` | `bond_years` | Prices per path | Surviving positions per portfolio |
+| --- | ---: | ---: | ---: | ---: |
+| Annual | 1 | 2 | 2 | 1 |
+| Half-yearly | 0.5 | 2.5 | 5 | 4 |
+| Quarterly (default) | 0.25 | 3 | 12 | 11 |
+| Monthly | 1/12 | 3 | 36 | 35 |
+
+For example, to change only the projection frequency in Python, use
+
+```python
+from openirm import Parameters
+
+quarterly = Parameters()
+monthly = Parameters(dt=1 / 12)
+assert quarterly.term == 12 and monthly.term == 36
+```
+
+In CSV, use a decimal such as `0.08333333333333333` for the monthly step.
+Legacy `tau` counts steps unless `tau_unit=years`. A three-year quarterly
+bond therefore corresponds to `tau=12` in steps. The
+[historical generator](HISTORY.md) retains its daily grid.
+
 ## Conditional yield curve stress
 
 | Python or CSV field | CLI option | Default for new runs |
