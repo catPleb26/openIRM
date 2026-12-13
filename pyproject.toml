@@ -21,3 +21,6 @@ openirm = ["data/*.csv", "data/*.npz"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[project.scripts]
+openirm = "openirm.__main__:main"

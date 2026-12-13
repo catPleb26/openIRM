@@ -1,0 +1,79 @@
+"""Run openIRM from the command line."""
+
+import argparse
+import sys
+
+from .api import AC0_simulation, compute_SCR, p_simulation, q_simulation
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="openirm")
+    commands = parser.add_subparsers(required=True)
+    for name, run, aliases in [
+        ("p_simulation", p_simulation, ["outer_simulation"]),
+        ("q_simulation", q_simulation, ["inner_simulation"]),
+        ("AC0_simulation", AC0_simulation, ["ac0_simulation"]),
+        ("compute_SCR", compute_SCR, ["scr"]),
+    ]:
+        cmd = commands.add_parser(name, aliases=aliases, help=run.__doc__)
+        cmd.set_defaults(run=run)
+        if run != q_simulation:
+            cmd.add_argument("--trading-day", required=True)
+            cmd.add_argument("--n-outer", type=int, required=True)
+        if run != p_simulation:
+            cmd.add_argument(
+                "--ac-method",
+                dest="AC_method",
+                default="both",
+                choices=["both", "direct", "indirect"],
+            )
+        if run in (q_simulation, compute_SCR):
+            cmd.add_argument("--n-inner", type=int, default=1000)
+        if run == q_simulation:
+            cmd.add_argument("--p-sim-results-file", required=True)
+            cmd.add_argument(
+                "--save-policy",
+                default="periodic",
+                choices=["every_row", "periodic", "final_only"],
+            )
+            cmd.add_argument("--checkpoint-interval", type=int, default=25)
+            cmd.add_argument("--legacy-source")
+        if run == compute_SCR:
+            cmd.add_argument("--n-ac0", dest="n_AC0", type=int, required=True)
+        else:
+            cmd.add_argument("--output-path", default="results")
+            cmd.add_argument("--output-filename")
+        cmd.add_argument("--n-workers", type=int, default=1)
+        cmd.add_argument("--seed", type=int, default=42)
+        cmd.add_argument("--market-inputs", default=argparse.SUPPRESS)
+        cmd.add_argument("--dt", type=float, default=argparse.SUPPRESS)
+        cmd.add_argument(
+            "--discretization-scheme",
+            choices=["exact", "OUexact", "euler"],
+            default="exact",
+        )
+    # The published executable accepts INPUT_name value pairs.
+    args = vars(
+        parser.parse_args(
+            [
+                "--" + s[6:].lower().replace("_", "-") if s.startswith("INPUT_") else s
+                for s in sys.argv[1:]
+            ]
+        )
+    )
+    run = args.pop("run")
+    try:
+        result = run(**args)
+    except (ValueError, KeyError, OSError) as exc:
+        parser.error(str(exc))
+    if isinstance(result, dict):
+        for method, value in result.items():
+            print(f"{method} {value:.10g}")
+    elif isinstance(result, list):
+        print(*result, sep="\n")
+    else:
+        print(result)
+
+
+if __name__ == "__main__":
+    main()

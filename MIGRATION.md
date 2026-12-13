@@ -65,3 +65,29 @@ Philipp Mahler and Maximilian Diehl. Equation numbers refer to the
   The implementation refuses early truncation. Remark 5.9 allows different
   pathwise values. Their difference equals the realized discounted trading
   error when the terminal technical reserve is zero.
+
+## Nested simulation and SCR
+
+* `compute_SCR.m` takes the 5% lower capital tail. Equation 74 instead
+  defines the 99.5% quantile of losses. Compute that empirical inverse CDF
+  directly. This also resolves the order direction and finite-sample rounding
+  ambiguity in equation 78. Discount conditional AC1 means with the same
+  initial market curve used in the simulation. Use only actual draws when
+  inner counts differ.
+* Use independent, date-keyed NumPy streams for business, P market, copula,
+  AC0 and each Q row. MATLAB random numbers are not reproduced. Business is
+  common to P paths on each date, as the first year's declaration is fixed.
+  Recreate it for native Q and verify the reserve and the two bond ladders.
+  The source uses precomputed quarterly snapshots even after a dt change.
+  Read these only for legacy CSVs, rescaling quarterly premiums to the step.
+* Read purchases and issues in numeric order. MATLAB's alphabetical lookup
+  placed column 10 before 2 on monthly grids. Fail on inconsistent native
+  holdings. Some legacy test inputs provide placeholder quantities inconsistent
+  with the reported balance. Warn and rescale their maturity weights at
+  pre-stress prices before applying the shocks. Use uniform face amounts
+  only when no weights are available.
+* The PC2 stress fixture in `q_inputs_varying_rf` has a leading n_sim
+  header without a corresponding value. The validation tool removes only
+  that extra header in memory. The general CSV reader rejects malformed rows.
+  The original stress test comments out its assertion. The Python check
+  fails if a paired difference exceeds four estimated standard errors.
