@@ -99,6 +99,34 @@ the absolute imbalance must be at most 1e-10 times the larger of opening
 assets, current assets plus debt, and one unit. The direct and indirect PVs
 are computed independently. Neither is used to set or correct the other.
 
+## Direct PCA validation
+
+All 138 tests passed on Windows with Python 3.14.7. The
+[curve tests](../tests/test_curve_stress.py) include a constant yield
+shift with closed-form bond prices, irregular grids, the origin, the
+forward derivative, CLI overrides, legacy P files and resume conflicts.
+Two combined stresses on each of the 89 bundled simulation curves
+reproduced the PCA nodes and positive, finite initial discount factors
+through year 74. Both AC1 methods passed the checks below. The nine
+legacy stress fixtures, 22 archived estimate comparisons and all 2,676
+opening portfolio comparisons passed again.
+
+In the [integrated study](curve-stress/README.md), median conditional
+runtime over three repeats fell from 16.163 seconds with `nss_legacy`
+to 3.949 seconds with `pca_direct`. Median absolute changes in direct
+conditional capital were 147.8 million for that switch and 39.1 million
+when varying just the decay time from 5 to 20 years. All 80 diagnostic
+valuations passed. The [paper](curve-stress/curve-stress.pdf) reports
+the assumptions, paired standard errors and sample limitations.
+
+On the same machine with one OpenBLAS thread, `nss_legacy` reproduced
+all 32,768 pre-change AC1 draws exactly (16 states, 1,024 paths, two
+estimators). For direct PCA the largest absolute path difference from
+the initial prototype was 0.0000344 model currency units, rounded up.
+Restoring the prototype's multiplication order in the integral of the
+forward shock eliminated the difference. The tables and paper use the
+integrated implementation.
+
 ## Available capital
 
 The table shows means in billions of model currency units. Each AC0 run and
@@ -106,6 +134,23 @@ each AC1 run uses 8,192 Q paths, seed 42, exact sampling and quarterly steps.
 AC1 conditions on one P state per date, the result of `next(model.outer(1))`.
 It is not the mean over the outer distribution. The z columns divide the
 mean paired difference (direct minus indirect) by its sample standard error.
+
+### Direct PCA with 10-year forward decay
+
+| Date | AC0 direct | AC0 indirect | z | AC1 direct | AC1 indirect | z |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2016-10-15 | 2.8922 | 2.8401 | 0.477 | 2.2813 | 2.2729 | 0.210 |
+| 2017-10-15 | 4.6766 | 4.6582 | 0.163 | 3.6426 | 3.6624 | −0.464 |
+| 2018-10-15 | 4.8340 | 4.8057 | 0.254 | 4.7162 | 4.6897 | 0.433 |
+| 2019-10-15 | 3.7009 | 3.8550 | −1.355 | 2.9966 | 2.9779 | 0.400 |
+| 2020-10-15 | 4.6040 | 4.4679 | 1.154 | 1.2108 | 1.1716 | 0.779 |
+| 2021-10-15 | 6.0990 | 6.0291 | 0.568 | 0.9764 | 1.0083 | −1.421 |
+| 2022-10-15 | 6.7037 | 6.6812 | 0.183 | 6.3601 | 6.5044 | −1.632 |
+| 2023-10-15 | 8.0125 | 7.9086 | 0.809 | 7.8767 | 7.8496 | 0.367 |
+
+The largest absolute paired statistic was **1.632**. AC0 is unchanged.
+
+### Legacy NSS refit
 
 | Date | AC0 direct | AC0 indirect | z | AC1 direct | AC1 indirect | z |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -120,7 +165,7 @@ mean paired difference (direct minus indirect) by its sample standard error.
 
 Nine additional checks used the MATLAB 2020-01-03 baseline and eight
 single-factor stress files with 4,096 Q paths each. The largest absolute
-z across all 25 comparisons was **1.576**. The regression threshold is
+z across the 25 legacy comparisons was **1.576**. The regression threshold is
 four standard errors. These finite samples support the conditional equality
 under the tested assumptions. They cannot establish it for every possible
 calibration or quantify the uncertainty of a production SCR estimate.
@@ -140,9 +185,11 @@ calibration or quantify the uncertainty of a production SCR estimate.
 
 ## Performance and curve stress pilots
 
-These are exploratory measurements for the [optimization plan](OPTIMIZATION.md).
-The process pool and curve variants ran in temporary scripts outside the
-package. Only the baseline is available in the current API.
+These exploratory measurements for the [optimization plan](OPTIMIZATION.md)
+predate the integrated study. Here, “current” refers to the original NSS
+implementation at the pilot revision. The process pool and prototype
+curve variants ran outside the package. See [direct PCA validation](#direct-pca-validation)
+for the new default.
 
 The pilot used revision `e6ea1f1` on Windows with a Ryzen AI 7 350
 (eight physical cores), CPython 3.14.7, NumPy 2.5.5 and SciPy 1.18.1.
@@ -225,11 +272,12 @@ establish which extrapolation is economically appropriate.
 ## Reproduce
 
 After an editable install, run the tests and the 16 date-based comparisons
-from the repository root. Both use only the bundled inputs.
+for each method from the repository root. They use only the bundled inputs.
 
 ```sh
 python -m pytest -q
 python tools/validate_capital.py
+python tools/validate_capital.py --curve-stress nss_legacy
 ```
 
 For the nine stress cases, input checks and archived output comparisons,

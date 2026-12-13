@@ -4,8 +4,12 @@ The first goal is to reduce the time per nested SCR calculation while
 preserving the published benchmark. A separate research question is how
 to extend interest rate shocks beyond the maturities covered by PCA.
 Changing this assumption can move capital even when all accounting checks
-pass. The alternatives below are proposals. The current simulator still
-uses the original NSS refit and defaults to one worker.
+pass. Direct PCA with a 10-year forward shock decay is now the default
+for new simulations. The original refit is available as `nss_legacy`.
+The [research note](curve-stress/curve-stress.pdf) and
+[experiment](curve-stress/README.md) document this part of step 6.3.
+The other performance changes below remain proposals. The simulator
+defaults to one worker.
 
 ## What already saves time
 
@@ -91,7 +95,7 @@ both the fitted nodes and extrapolated curve. A faster solver can change
 the selected minimum substantially, as the [migration log](MIGRATION.md)
 shows. Treat a change in fitted curves as a model comparison.
 
-### Evaluate direct PCA shocks as a research option
+### Direct PCA shocks in Python
 
 Use the base NSS curve and precompute three smooth shock functions once
 per PCA input. For each loading, interpolate $H_k(T_i)=T_i L_{ik}$ with
@@ -115,7 +119,7 @@ preserving the realized P factors. The log price change for a bond from
 time $t$ to $T$ at fixed factors is $H(t)-H(T)$.
 
 **The main economic choice is the long end.** Let $U$ be the last PCA
-maturity. One candidate for $s>0$ is
+maturity. For $s>0$ the direct method uses
 
 $$
 H(U+s)=H(U)+h H'(U)\left(1-\exp(-s/h)\right).
@@ -123,13 +127,15 @@ $$
 
 The forward shock joins continuously and decays towards zero. The base
 long-run forward is preserved. The zero yield shock fades more slowly.
-Compare decay times $h$ of 5, 10 and 20 years with a persistent forward
+The default $h=10$ is the middle of the tested 5, 10 and 20 year cases.
+Future comparisons could include a persistent forward
 shock and, where credible long-maturity data exist, an empirically
 estimated extension. These are sensitivity cases. Choose a policy using
 the intended economic assumptions and independent evidence. Assess the
 endpoint derivative and forward smoothness, especially for custom grids.
 
-As a second comparator, fix both decay times at their original values.
+The study script also fixes both NSS decay times at their original values
+as a comparator.
 With NSS basis matrix $B$, solve $B A \approx 100 L$ once by least squares
 and update the four betas by $A z$ for each scenario. The factor 100
 converts decimal yields to percentage points. Check conditioning and

@@ -1,0 +1,281 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=23mm,top=24mm,bottom=24mm,headheight=14pt,headsep=8mm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,microtype,amsmath,amssymb,booktabs,xcolor,fancyhdr,pgfplots}
+\usepackage[colorlinks=true,urlcolor=teal,linkcolor=teal]{hyperref}
+\hypersetup{pdftitle={Yield curve stress in openIRM},pdfsubject={Direct PCA shocks, forward extrapolation and conditional available capital}}
+\pgfplotsset{compat=1.18}
+\definecolor{ink}{HTML}{172F45}
+\definecolor{sea}{HTML}{006F68}
+\definecolor{rust}{HTML}{B74524}
+\definecolor{soft}{HTML}{4B6071}
+\definecolor{rulegray}{HTML}{CFDCDD}
+\definecolor{shade}{HTML}{EBF4F2}
+\color{ink}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\linespread{1.04}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\sffamily\small\bfseries\color{sea}openIRM\enspace/\enspace RESEARCH NOTE}
+\fancyhead[R]{\sffamily\small\color{soft}13 December 2026}
+\fancyfoot[L]{\sffamily\small\color{soft}Yield curve stress in openIRM}
+\fancyfoot[R]{\sffamily\small\color{sea}\bfseries\thepage\enspace/\enspace 4}
+\renewcommand{\headrulewidth}{0.45pt}
+\newcommand{\topic}[2]{\par{\sffamily\bfseries\color{sea}#1\quad \color{ink}\Large #2\par}\vspace{2pt}}
+\newcommand{\subtopic}[1]{\par\vspace{4pt}{\sffamily\bfseries\large\color{sea}#1\par}\nopagebreak}
+\newcommand{\figtext}[2]{\par{\sffamily\small\color{soft}\textbf{\color{ink}Figure #1.}\enspace #2\par}}
+\newcommand{\direct}{\texttt{pca\_direct}}
+\newcommand{\legacy}{\texttt{nss\_legacy}}
+\newcommand{\ac}{\mathrm{AC}_1}
+\newcommand{\bps}{\mathrm{bp}}
+\pgfplotsset{paper/.style={
+width=\linewidth-15pt,axis lines*=left,axis line style={rulegray},
+tick style={draw=none},ymajorgrids=true,grid style={rulegray!70},
+tick label style={font=\small\sffamily,text=soft},
+label style={font=\small\sffamily,text=soft},
+legend style={font=\small\sffamily,draw=none,fill=white,text=ink},
+legend cell align=left,scaled ticks=false,no markers,clip mode=individual}}
+\begin{document}
+{\sffamily\bfseries\fontsize{26}{30}\selectfont Yield curve stress in openIRM\par}
+{\sffamily\large\color{sea}Direct principal component shocks for year-one valuation\par}
+\vspace{2mm}
+\textbf{Abstract.}
+The original openIRM implementation fits a new Nelson--Siegel--Svensson
+(NSS) curve after each interest rate shock. This fit consumes much of the
+conditional valuation time and determines yields decades beyond the fitted
+maturities. We retain the original risk factors, interpolate their effect on
+log discount factors and specify how the forward shock decays. In a paired
+experiment with 16 year-one states, median runtime fell from 16.16 to
+3.95 seconds. The median absolute change in conditional available capital
+was 147.8 million model currency units. These changes warrant preserving the
+original method for replication.
+
+\topic{01}{Where the original fit enters}
+Wolf et al.\ [1] use principal component analysis (PCA) to stress the initial
+yield curve. The first three scores receive additive shocks. With consistent
+centering and inversion, the mean cancels and all other components of the
+original curve remain intact. If $L_{ik}$ is the loading of component $k$
+at maturity $T_i$ and $z_k$ its shock, the target zero yield is
+\begin{equation}
+ y^*(T_i)=y_0(T_i)+\sum_{k=1}^3 L_{ik}z_k .
+\end{equation}
+Section 6.1 of [1] specifies a 25-year horizon. MATLAB 1.1.5 uses 108
+quarterly maturities from 0.25 to 27 years. We retain those inputs.
+MATLAB and the original Python port approximate (1) with a new six-parameter
+NSS curve. This supplies a smooth forward curve for G2++ and implicitly
+extends the stress through a 70-year runoff starting at year one.
+
+This distinction matters for a life insurer. Different parameter sets can
+approximate the same grid closely and still imply very different present
+values for distant policyholder payments. The last three-year bonds
+priced on the projection grid reach year 74. Figure 1 illustrates the
+resulting sensitivity in one of the simulated states.
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[paper,height=7.6cm,xmin=0,xmax=74,ymin=-150,ymax=760,
+xtick={0,10,20,27,40,50,60,74},ytick={-100,0,200,400,600},
+xlabel={Maturity from time zero (years)},ylabel={Yield change (bp)},
+legend pos=north west]
+\path[fill=shade] (axis cs:27,-150) rectangle (axis cs:74,760);
+\draw[soft,densely dotted] (axis cs:27,-150)--(axis cs:27,760);
+\node[anchor=north west,font=\sffamily\small,text=soft] at (axis cs:28,740){Beyond the PCA grid};
+\draw[soft!60] (axis cs:0,0)--(axis cs:74,0);
+\addplot[rust,very thick] table[x=years,y=legacy,col sep=comma]{data/example.csv};
+\addlegendentry{NSS refit}
+\addplot[ink,thick,dashed] table[x=years,y=fixed,col sep=comma]{data/example.csv};
+\addlegendentry{Fixed NSS decay times}
+\addplot[sea,very thick] table[x=years,y=pca10,col sep=comma]{data/example.csv};
+\addlegendentry{Direct PCA, $h=10$}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+\figtext{1}{Change from the initial zero curve in scenario 0, the largest absolute capital
+difference in the sample. At year 27 the refit and direct PCA give $-65.6$ and
+$-67.9$ basis points (bp). At year 60 they give $+353.0$ and $-32.8$ bp.
+The grid does not determine the continuation.}
+
+\newpage
+\topic{02}{A curve with an explicit long end}
+For a continuously compounded zero yield $y(T)$, the discount factor
+is $D(0,T)=\exp[-Ty(T)]$. Its negative log has derivative equal to the
+instantaneous forward rate. This relation lets us construct both objects
+from one interpolant and check forward behavior between nodes [2].
+
+\subtopic{Interpolate three functions once}
+For each loading, fit a natural cubic spline to $H_k(T_i)=T_i L_{ik}$,
+adding $H_k(0)=0$ and setting the second derivative to zero at the two
+endpoints. For any scenario set $H(T)=\sum_{k=1}^3 z_k H_k(T)$. Then
+\begin{align}
+ D^*(0,T)&=D_0(0,T)\exp[-H(T)], &
+ f^*(0,T)&=f_0(0,T)+H'(T). \tag{2}
+\end{align}
+The yield change is $H(T)/T$ for $T>0$, with limit $H'(0)$ at the origin.
+Equation (2) exactly recovers (1) at all nodes. For fixed G2++ factors,
+the change in log bond price at time $t$ is $H(t)-H(T)$ for maturity $T$.
+At year one we retain the realized factors, reprice both held and issued
+bonds, then use the same stressed market for the risk-neutral projection.
+
+\subtopic{How long should the shock last?}
+Let $U$ denote the last PCA maturity and $s$ the time beyond it. We
+choose an exponential decay with time scale $h>0$ in years. Integrating
+the change in forwards gives the continuation
+\begin{align}
+ H'(U+s)&=H'(U)e^{-s/h}, \nonumber\\
+ H(U+s)&=H(U)+hH'(U)(1-e^{-s/h}). \tag{3}
+\end{align}
+Both the discount factor and forward rate join continuously at $U$.
+The long-run forward reverts to the base forward. The zero yield change
+generally fades more slowly, since it averages all earlier forward changes.
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[paper,height=5.4cm,xmin=0,xmax=45,ymin=0,ymax=101,
+xtick={0,5,10,20,30,40},ytick={0,25,50,75,100},
+xlabel={Years after the last PCA maturity},ylabel={Shock remaining (\%)},
+legend pos=north east,domain=0:45,samples=91]
+\addplot[ink,dashed,thick] {100*exp(-x/5)};\addlegendentry{$h=5$ years}
+\addplot[sea,very thick] {100*exp(-x/10)};\addlegendentry{$h=10$ years}
+\addplot[rust,densely dotted,very thick] {100*exp(-x/20)};\addlegendentry{$h=20$ years}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+\figtext{2}{Share of the terminal forward shock remaining under (3). The Python
+default $h=10$ retains 36.8\% after ten years and 5.0\% after thirty years.
+It is the middle sensitivity case, with no claim of empirical calibration.}
+
+\subtopic{Other possible continuations}
+Holding the yield shock constant at $H(U)/U$ is simple, but the forward
+shock would jump at $U$ unless $H'(U)=H(U)/U$. Extending the PCA grid
+could use evidence from longer maturities. Fitting PCA to extrapolated
+historical NSS values would instead import those curves' own tail assumptions.
+We prefer (3) because it makes persistence adjustable and preserves a
+continuous forward rate. Its slope can change at the join.
+
+\newpage
+\topic{03}{What changed in the simulation}
+We used the bundled simulation inputs for 15 October 2022 and the same
+16 physical year-one states for every method. Each state received 1,024
+paired risk-neutral paths with exact quarterly sampling, seed 42, and both
+capital estimators. We held the book, market innovations and non-curve
+shocks fixed. All amounts below are in millions of model currency units.
+
+\subtopic{Why the nonlinear fit was expensive}
+In an initial profile, market stressing took 12.78 of 16.95 seconds
+(75.4\%) of conditional valuation. The legacy Nelder--Mead search
+optimized four betas and two log decay times. All 16 first attempts
+passed the residual test. Eight missed the decay-time window of 0.1 to
+50 years, leading to 27 retries and 80,026 of 123,997 objective evaluations.
+The window controls early exit. A fit outside it can still win on residual
+error. Dropping retries alone moved a 60-year yield by up to 49 bp.
+
+\subtopic{Two ways to avoid repeated optimization}
+The fixed-decay comparator holds both original NSS decay times constant.
+For their basis matrix $B$, it solves $BA\approx100L$ once by least squares
+and updates the four betas by $Az$. The factor 100 converts decimal
+yields to percentage points. Direct PCA instead caches the three splines
+in (2). Both approaches remove most preparation time.
+
+\begin{center}
+\small\sffamily
+\renewcommand{\arraystretch}{1.16}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+\toprule
+Method & Prep.\ (s) & Total (s) & Grid RMSE & $|\Delta y_{60}|$ & $|\Delta\ac|$\\
+ & & & (bp) & (bp) & (millions)\\
+\midrule
+NSS refit & 12.856 & 16.163 & 0.795 & --- & ---\\
+Fixed NSS decay times & 0.759 & 3.944 & 3.101 & 100.56 & 463.1\\
+\textbf{Direct PCA, $h=10$} & \textbf{0.738} & \textbf{3.949} & $<10^{-9}$ & \textbf{34.10} & \textbf{147.8}\\
+\bottomrule
+\end{tabular*}
+\end{center}
+{\sffamily\small\color{soft}\textbf{\color{ink}Table 1.}
+Times are medians of three runs. Preparation includes revaluation and
+runoff setup. Total includes preparation and all conditional projections.
+The last three columns are medians across the 16 states. Grid RMSE uses
+the 108 targets in (1). The last two columns compare with the refit,
+using the 60-year zero yield and the conditional mean of direct capital.\par}
+
+\subtopic{Scope of the speed comparison}
+The timed runs used Windows on a Ryzen AI 7 350, Python 3.14.7,
+NumPy 2.5.5 and SciPy 1.18.1 with one worker and one OpenBLAS thread.
+We rotated execution order. Shared transforms, inputs, P generation,
+time-zero valuation, diagnostics and file output were outside the timer.
+
+Direct PCA took 3.94--3.99 seconds, versus 15.64--16.28 seconds for
+the refit. The ratio of medians was \textbf{4.09}. Fixed decay times
+gave comparable runtime but larger grid errors. These timings apply to
+conditional $\ac$. More inner paths increase projection cost while each
+curve is prepared only once per state.
+
+\subtopic{How we compared capital}
+For each fixed year-one state $i$, we used the same random draws under
+both methods. For the direct estimator, write $C_{ij}^{(a)}$ for the
+discounted path value on draw $j$ under method $a$. We report
+\[
+ d_i(a,b)=\frac{1}{1024}\sum_{j=1}^{1024}
+ \big(C_{ij}^{(a)}-C_{ij}^{(b)}\big).
+\]
+The median of $|d_i|$ measures typical displacement without cancellation
+between upward and downward changes. Figure 3 shows the signed changes.
+
+\newpage
+\topic{04}{Capital effects and the implementation decision}
+In eight scenarios direct PCA raised mean direct $\ac$ relative to the
+refit. In eight it lowered it. Scenario 0 moved from 8,270.7 to 6,256.9,
+a change of $-2{,}013.8$ with paired standard error 28.1. This comparison
+combines grid fit and extrapolation. To isolate extrapolation we varied
+$h$ alone. The median absolute change from 5 to 20 years was 39.1.
+Scenario 6 moved from 5,768.1 to 6,269.7, a change of $+501.6$ (SE 8.2).
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[paper,height=5.8cm,xmin=-0.65,xmax=15.65,ymin=-2200,ymax=750,
+xtick={0,1,...,15},ytick={-2000,-1500,-1000,-500,0,500},
+xlabel={Outer scenario ID},ylabel={Change in millions},
+ybar=1.6pt,bar width=5.8pt,area legend,
+legend style={at={(0.98,0.06)},anchor=south east,draw=none,fill=white,font=\sffamily\small}]
+\draw[soft,thin] (axis cs:-0.65,0)--(axis cs:15.65,0);
+\addplot[fill=sea,draw=none] table[x=scenario,y=change,col sep=comma]{data/scenarios.csv};
+\addlegendentry{Direct PCA ($h=10$) minus NSS refit}
+\addplot[fill=rust,draw=none] table[x=scenario,y=tail,col sep=comma]{data/scenarios.csv};
+\addlegendentry{Direct PCA only, $h=20$ minus $h=5$}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+\figtext{3}{Paired changes in conditional mean direct capital. Each SE is the sample
+standard deviation of the 1,024 pathwise changes divided by 32. It measures inner
+sampling noise at a fixed state. The outer sample cannot resolve a 99.5\% quantile.}
+
+\subtopic{Checks and limits}
+All 80 valuations across five variants passed pathwise balance, terminal reserve
+and discounted trading-gain checks. The largest absolute mean gap between
+direct and indirect capital was 2.12 paired standard errors, within the
+four-SE criterion for the conditional equality in Theorem 5.8 [1].
+Both production methods also passed the eight-date checks with 8,192
+paths per valuation. These tests do not identify the correct long end
+or establish the effect on the Solvency Capital Requirement.
+
+\subtopic{What we implemented}
+Python now uses \direct{} with $h=10$ for new runs. We chose it because
+it preserves the intended node shocks and makes persistence explicit.
+Use \legacy{} to reproduce the original curve treatment. Old P files
+without a method inherit that refit in the file-based Q workflow.
+Fixed NSS decay times appear only in the comparison script. Neither
+constant yield shocks beyond $U$ nor extended PCA training were added.
+The experiment and chart data accompany this note in the repository.
+
+\vfill
+{\footnotesize\color{soft}
+[1] Wolf, M.-O., Meyer, B.\,N., Mahler, P. and Diehl, M. (2026).
+\href{https://doi.org/10.1007/s13385-025-00435-6}{openIRM}.
+\emph{European Actuarial Journal} 16, 225--282, sections 3.1, 6.1 and 6.7.2.
+\href{https://doi.org/10.1007/s13385-025-00440-9}{Publisher correction}.
+
+[2] Hagan, P.\,S. and West, G. (2006).
+\href{https://doi.org/10.1080/13504860500396032}{Interpolation methods for curve construction}.
+\emph{Applied Mathematical Finance} 13(2), 89--129.
+\par}
+\end{document}

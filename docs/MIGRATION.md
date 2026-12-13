@@ -124,12 +124,23 @@ offers independent research runs and a compatibility replay.
   discretization bias does not enter the martingale tests.
 * The copula sampler could make stock volatility negative. Truncate at zero
   as in the standalone volatility routine. For curve stresses, add the first
-  three loading vectors directly and retain the
+  three loading vectors directly. The `nss_legacy` setting retains the
   source simplex search and restart rule. A two-variable least-squares
   optimization improved the fit on the 27-year grid but changed 60-year
   yields by up to 184 basis points in the saved example. That altered
   the valuation of long contracts, so it was discarded. Zero shocks
   preserve the original curve exactly.
+* **Python model change after migration.** Equations 79–81 specify changes
+  in score space and inversion to the yield grid. The nonlinear refit in
+  MATLAB 1.1.5 approximates those targets and supplies an implicit long
+  end. New Python runs use `pca_direct`, which matches the grid directly
+  and adds a continuous forward shock with exponential decay after the
+  last maturity. Both G2++ shifts and both bond ladders use this curve.
+  At 2022-10-15, changing the method moved mean direct AC1 by a median
+  absolute 147.8 million across 16 paired states. This is a new economic
+  assumption. Use `nss_legacy` for replication. The
+  [research note](curve-stress/curve-stress.pdf) gives the derivation,
+  alternatives and sensitivity to the 10-year decay time.
 
 ## Projection and capital
 

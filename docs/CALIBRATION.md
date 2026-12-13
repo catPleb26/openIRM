@@ -1,6 +1,7 @@
 # Calibrating openIRM
 
-The published parameters and MATLAB PCA loadings remain the simulation defaults.
+The published marginal parameters and MATLAB PCA loadings remain the simulation
+defaults. New conditional valuations apply the shocks directly by default.
 Use `calibrate` to fit a separate set of inputs. This example restricts PCA to
 curves available by the valuation date and fits the equity level stress on that
 date. Omit `--equity-day` to keep the source stock volatility.
@@ -96,9 +97,24 @@ print(fit.explained_variance_ratio, abs(yields - approximation).max())
 For your own matrix use `fit_yield_pca(yields, tenors)` with one curve per
 row and tenors in years. To use the result in simulations, save it with
 `digest = fit.to_json(folder / "pca.json")` in a market input directory and
-set `Parameters(pca_sha256=digest)`. NSS stress fitting needs at least six
-tenors. Simulation adds `loadings @ shock` to the original curve before
-refitting NSS. This preserves the residual outside the three components.
+set `Parameters(pca_sha256=digest)`. Both methods target the original yield
+plus `loadings @ shock`, retaining the residual outside the three components.
+The [choice of method](CONFIGURATION.md#conditional-yield-curve-stress)
+controls how the target becomes a continuous curve.
+
+* `pca_direct` accepts three or more maturities. Each column of loadings
+  is multiplied by maturity, anchored at zero and interpolated by a
+  natural cubic spline. The resulting score-weighted sum changes the
+  negative log discount factor. Its derivative changes the instantaneous
+  forward rate. The forward shock decays exponentially after the last
+  maturity of the supplied grid. Inspect the terminal slope and the
+  implied forward curve when using custom loadings.
+* `nss_legacy` needs six or more maturities. It fits a new six-parameter
+  curve to the targets and uses that fit at all maturities.
+
+For the effective stressed curve call `valuation.market.yield_rate(t)`.
+Under direct PCA, `valuation.market.nss` still holds the base curve.
+See the [derivation and comparison](curve-stress/curve-stress.pdf).
 
 ## Fitting risk factors
 
