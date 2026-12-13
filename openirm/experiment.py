@@ -240,7 +240,7 @@ class Batch:
 class Experiment:
     """The journal commits an entire batch or both estimates of one AC1 row."""
 
-    def __init__(self, prefix, spec, workers, resume):
+    def __init__(self, prefix, spec, pool, resume):
         self.prefix = prefix
         self.manifest = Path(f"{prefix}_metadata.json")
         self.journal = Path(f"{prefix}_checkpoint.sqlite3")
@@ -274,7 +274,8 @@ class Experiment:
         self.meta["attempts"].append(
             {
                 "started_utc": _now(),
-                "workers": int(workers),
+                "workers": pool.workers,
+                "backend": pool.backend,
                 "resume": resume,
                 "git_commit": _revision(),
             }
@@ -357,8 +358,8 @@ class Experiment:
 
 
 @contextmanager
-def experiment(prefix, spec, workers, resume):
-    run = Experiment(prefix, spec, workers, resume)
+def experiment(prefix, spec, pool, resume):
+    run = Experiment(prefix, spec, pool, resume)
     if run.complete:
         yield run
         return

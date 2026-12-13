@@ -2,10 +2,9 @@
 
 import json
 import warnings
-from collections import deque
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import date
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -25,30 +24,9 @@ from .experiment import BATCH_SIZE, Batch, scenario_stream
 from .history import as_history, projection_base, valuation_opening
 from .inputs import DATA, historical, parse_day
 from .market import Market, scenarios
+from .parallel import execution, positive_int
 from .pca import YieldPCA
 from .risk import NAMES, sample_risks, stress_market
-
-
-def positive_int(n):
-    if isinstance(n, bool) or not isinstance(n, (int, np.integer)) or n < 1:
-        raise ValueError(f"Expected a positive integer, got {n!r}")
-    return int(n)
-
-
-def ordered_map(fn, items, workers):
-    if positive_int(workers) == 1:
-        yield from map(fn, items)
-    else:
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            # Bound outstanding batches even on Python versions where map
-            # eagerly submits the entire input (including nested SCR rows).
-            pending = deque()
-            for item in items:
-                pending.append(pool.submit(fn, item))
-                if len(pending) >= workers:
-                    yield pending.popleft().result()
-            for future in pending:
-                yield future.result()
 
 
 def batches(n):
@@ -58,7 +36,7 @@ def batches(n):
         yield j // BATCH_SIZE, min(BATCH_SIZE, n - j)
 
 
-def _project_batches(simulate, n, workers, stage, day, analysis, checkpoint):
+def _project_batches(simulate, n, pool, stage, day, analysis, checkpoint):
     specs = batches(n)
     done = offset = 0
     if checkpoint is not None:
@@ -68,7 +46,7 @@ def _project_batches(simulate, n, workers, stage, day, analysis, checkpoint):
             yield batch
             offset += 1
             done += batch.size
-    results = ordered_map(simulate, specs, workers)
+    results = pool.map(simulate, specs)
     if analysis is not None:
         results = analysis.reporting.track(
             results, stage, day, n, batches=True, initial=done
@@ -143,42 +121,55 @@ class Valuation:
             cohort_history=history,
         )
 
+    def _sample_batch(self, spec, **options):
+        batch, size = spec
+        result = self.run(size, batch=batch, **options)
+        values = {
+            k: getattr(result, k)
+            for k in ("direct", "indirect")
+            if getattr(result, k) is not None
+        }
+        return Batch(
+            size, samples=values, trace=result.trace, diagnostics=result.diagnostics
+        )
+
     def sample(
-        self, n, *, workers=1, method="both", analysis=None, _checkpoint=None, **kwargs
+        self,
+        n,
+        *,
+        workers=1,
+        backend="thread",
+        method="both",
+        analysis=None,
+        _checkpoint=None,
+        **kwargs,
     ):
         """Return capital samples and optionally populate an Analysis collector."""
         if analysis is not None:
             analysis.start()
             kwargs.update(analysis.reporting.options())
-
-        def simulate(spec):
-            batch, size = spec
-            result = self.run(size, method=method, batch=batch, **kwargs)
-            values = {
-                k: getattr(result, k)
-                for k in ("direct", "indirect")
-                if getattr(result, k) is not None
-            }
-            return Batch(
-                size, samples=values, trace=result.trace, diagnostics=result.diagnostics
+        with execution(workers, backend) as pool:
+            results = _project_batches(
+                partial(self._sample_batch, method=method, **kwargs),
+                n,
+                pool,
+                "AC1" if self.start else "AC0",
+                self.day,
+                analysis,
+                _checkpoint,
             )
+            return collect_samples(results, analysis)
 
-        results = _project_batches(
-            simulate,
-            n,
-            workers,
-            "AC1" if self.start else "AC0",
-            self.day,
-            analysis,
-            _checkpoint,
-        )
-        samples = {}
-        for result in results:
-            if analysis is not None:
-                analysis.add(result, result.size)
-            for name, values in result.samples.items():
-                samples.setdefault(name, []).append(values)
-        return {key: np.concatenate(values) for key, values in samples.items()}
+
+def collect_samples(results, analysis):
+    """Preserve native batch order and unequal final batch weights."""
+    samples = {}
+    for result in results:
+        if analysis is not None:
+            analysis.add(result, result.size)
+        for name, values in result.samples.items():
+            samples.setdefault(name, []).append(values)
+    return {key: np.concatenate(values) for key, values in samples.items()}
 
 
 @dataclass(frozen=True)
@@ -272,7 +263,15 @@ class Model:
         )
 
     def outer(
-        self, n, *, seed=42, scheme="exact", workers=1, analysis=None, _checkpoint=None
+        self,
+        n,
+        *,
+        seed=42,
+        scheme="exact",
+        workers=1,
+        backend="thread",
+        analysis=None,
+        _checkpoint=None,
     ):
         """Yield one CSV-compatible row per P path, including the eight shocks."""
         p = self.parameters
@@ -281,33 +280,6 @@ class Model:
             analysis.start()
             options = analysis.reporting.options()
         flows, book = self.business(cohorts=options.get("cohorts", ()))
-
-        def simulate(spec):
-            batch, size = spec
-            rng = np.random.default_rng([seed, self.day.toordinal(), 0, batch])
-            paths = scenarios(
-                self.market,
-                rng,
-                size,
-                p.periods,
-                p.dt,
-                p.term,
-                measure="P",
-                scheme=scheme,
-            )
-            result = project(
-                self.balance, self.book, flows, paths, p, outer=True, **options
-            )
-            risks = sample_risks(
-                np.random.default_rng([seed, self.day.toordinal(), 1, batch]),
-                size,
-                self.market.vola,
-                p.risks,
-            )
-            rows = list(format_rows(result, risks, batch * BATCH_SIZE))
-            return Batch(
-                size, rows=rows, trace=result.trace, diagnostics=result.diagnostics
-            )
 
         reserve = book.reserve
         settings = p.settings(changed_only=True)
@@ -318,6 +290,29 @@ class Model:
         encoded = json.dumps(settings, separators=(",", ":"))
         # Ratios alone cannot represent negative equity or an empty book.
         save_amounts = not p.contributions or reserve == 0
+
+        simulate = partial(
+            self._outer_batch,
+            seed=seed,
+            scheme=scheme,
+            options=options,
+            flows=flows,
+            reserve=reserve,
+            encoded=encoded,
+            save_amounts=save_amounts,
+        )
+        with execution(workers, backend) as pool:
+            for batch in _project_batches(
+                simulate, n, pool, "P", self.day, analysis, _checkpoint
+            ):
+                if analysis is not None:
+                    analysis.add(batch, batch.size)
+                yield from batch.rows
+
+    def _outer_batch(
+        self, spec, *, seed, scheme, options, flows, reserve, encoded, save_amounts
+    ):
+        p = self.parameters
 
         def format_rows(result, risks, offset):
             end, b = result.prices, result.closing
@@ -358,12 +353,31 @@ class Model:
                     )
                 yield row
 
-        for batch in _project_batches(
-            simulate, n, workers, "P", self.day, analysis, _checkpoint
-        ):
-            if analysis is not None:
-                analysis.add(batch, batch.size)
-            yield from batch.rows
+        batch, size = spec
+        rng = np.random.default_rng([seed, self.day.toordinal(), 0, batch])
+        paths = scenarios(
+            self.market,
+            rng,
+            size,
+            p.periods,
+            p.dt,
+            p.term,
+            measure="P",
+            scheme=scheme,
+        )
+        result = project(
+            self.balance, self.book, flows, paths, p, outer=True, **options
+        )
+        risks = sample_risks(
+            np.random.default_rng([seed, self.day.toordinal(), 1, batch]),
+            size,
+            self.market.vola,
+            p.risks,
+        )
+        rows = list(format_rows(result, risks, batch * BATCH_SIZE))
+        return Batch(
+            size, rows=rows, trace=result.trace, diagnostics=result.diagnostics
+        )
 
     def legacy_book(self, source):
         """Read the fixed year-one cohort snapshot belonging to a MATLAB P file."""

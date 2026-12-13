@@ -21,6 +21,7 @@ from openirm import (
     generateData_openIRM,
     load_metadata,
     p_simulation,
+    process_pool,
     q_simulation,
 )
 from openirm.__main__ import main
@@ -286,6 +287,65 @@ def test_nested_recovery(tmp_path, monkeypatch):
     assert metadata(tmp_path, "split")["scr"] == expected
 
 
+def test_process_resume_changes_schedule_and_backend(physical, tmp_path):
+    rows = read(physical)[::-1]
+    rows[1]["scenario_id"] = "custom"
+    for row, size in zip(rows, (5, 2051, 2049), strict=True):
+        row["n_inner"] = size
+    write(physical, rows)
+    options = {"output_path": tmp_path, "save_policy": "every_row", "seed": 21}
+    q_simulation(
+        "both", physical, output_filename="whole", reporting=REPORTS, **options
+    )
+    with pytest.raises(StopRun):
+        q_simulation(
+            "both",
+            physical,
+            output_filename="split",
+            reporting=replace(REPORTS, progress=interrupt("AC1", 1)),
+            **options,
+        )
+    # The two remaining rows now fit into a single queue of four batch tasks.
+    with process_pool(3) as pool:
+        q_simulation(
+            "both",
+            physical,
+            output_filename="split",
+            reporting=REPORTS,
+            backend=pool,
+            resume=True,
+            **options,
+        )
+    compare(tmp_path)
+    attempts = metadata(tmp_path, "split")["attempts"]
+    assert [(a["backend"], a["workers"]) for a in attempts] == [
+        ("serial", 1),
+        ("process", 3),
+    ]
+
+
+def test_process_scr_interrupt_then_serial_resume(tmp_path):
+    args = (DAY, 3, 5, 2051)
+    opts = {"parameters": SHORT, "output_path": tmp_path, "seed": 3}
+    reports = replace(REPORTS, mean_only=True)
+    expected = compute_SCR(*args, output_filename="whole", reporting=reports, **opts)
+    with pytest.raises(StopRun):
+        compute_SCR(
+            *args,
+            output_filename="split",
+            backend="process",
+            n_workers=2,
+            reporting=replace(reports, progress=interrupt("AC1", 1)),
+            **opts,
+        )
+    assert metadata(tmp_path, "split")["units"] == {"AC0": 2, "P": 1, "AC1": 1}
+    actual = compute_SCR(
+        *args, output_filename="split", reporting=reports, resume=True, **opts
+    )
+    assert actual == expected
+    compare(tmp_path)
+
+
 def test_provenance_and_conflicts(physical, tmp_path):
     settings = {"output_path": tmp_path, "output_filename": "run", "n_inner": 3}
     with pytest.raises(StopRun):
@@ -345,7 +405,8 @@ def test_corrupt_checkpoint(physical, tmp_path):
         q_simulation("direct", physical, resume=True, **opts)
 
 
-def test_cli_resume_and_missing_state(physical, tmp_path, monkeypatch):
+@pytest.mark.parametrize("workers", [[], ["--backend", "process", "--n-workers", "2"]])
+def test_cli_resume_and_missing_state(physical, tmp_path, monkeypatch, workers):
     with pytest.raises(ValueError, match="output_filename"):
         q_simulation("direct", physical, output_path=tmp_path, resume=True)
     with pytest.raises(ValueError, match="metadata"):
@@ -382,11 +443,15 @@ def test_cli_resume_and_missing_state(physical, tmp_path, monkeypatch):
             "--output-filename",
             "cli",
             "--resume",
+            *workers,
         ],
     )
     main()
     assert len(read(tmp_path / "cli_direct.csv")) == 3
     assert metadata(tmp_path, "cli")["status"] == "complete"
+    assert metadata(tmp_path, "cli")["attempts"][-1]["backend"] == (
+        "process" if workers else "serial"
+    )
 
 
 def test_batch_resume(tmp_path):

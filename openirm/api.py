@@ -6,16 +6,26 @@ import tempfile
 from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import replace
 from datetime import datetime
+from functools import partial
+from itertools import islice
 from pathlib import Path
 
 import numpy as np
 
 from .config import load_parameters
-from .experiment import Batch, experiment, scenario_stream, specification, write_json
+from .experiment import (
+    BATCH_SIZE,
+    Batch,
+    experiment,
+    scenario_stream,
+    specification,
+    write_json,
+)
 from .history import as_history, projection_base
 from .inputs import DATA, parse_day
+from .parallel import execution, positive_int
 from .reporting import Analysis, Reporting
-from .simulation import Model, ordered_map, positive_int
+from .simulation import Model, batches, collect_samples
 
 _NO_REPORTS = Reporting()
 
@@ -70,6 +80,7 @@ def p_simulation(
     n_outer,
     *,
     n_workers=1,
+    backend="thread",
     output_path="results",
     seed=42,
     output_filename=None,
@@ -96,7 +107,10 @@ def p_simulation(
         model, "P", seed, discretization_scheme, (), counts, market_inputs, reporting
     )
     path = Path(f"{prefix}_risk_factors.csv")
-    with experiment(prefix, spec, positive_int(n_workers), resume) as run:
+    with (
+        execution(n_workers, backend) as pool,
+        experiment(prefix, spec, pool, resume) as run,
+    ):
         if run.complete:
             return path
         analysis = Analysis(reporting)
@@ -105,7 +119,7 @@ def p_simulation(
                 n_outer,
                 seed=seed,
                 scheme=discretization_scheme,
-                workers=n_workers,
+                backend=pool,
                 analysis=analysis,
                 _checkpoint=run,
             )
@@ -129,6 +143,7 @@ def AC0_simulation(
     AC_method="both",
     *,
     n_workers=1,
+    backend="thread",
     output_path="results",
     seed=42,
     output_filename=None,
@@ -158,7 +173,10 @@ def AC0_simulation(
         market_inputs,
         reporting,
     )
-    with experiment(prefix, spec, positive_int(n_workers), resume) as run:
+    with (
+        execution(n_workers, backend) as pool,
+        experiment(prefix, spec, pool, resume) as run,
+    ):
         if run.complete:
             return _paths(prefix, methods)
         analysis = Analysis(reporting)
@@ -166,7 +184,7 @@ def AC0_simulation(
             n_outer,
             analysis=analysis,
             seed=seed,
-            workers=n_workers,
+            backend=pool,
             method=AC_method,
             scheme=discretization_scheme,
             _checkpoint=run,
@@ -220,19 +238,66 @@ def _read_rows(path, n_inner, history=None):
     return rows
 
 
-def _conditional(model, book, row, size, reporting, **options):
-    # The coordinator reports completed rows in order. Never call user
-    # callbacks from the worker or mix statistics across conditional laws.
-    analysis = (
-        Analysis(replace(reporting, progress=None)) if reporting.saves_files else None
+def _conditional(item, *, model, book, reporting, options, means_only):
+    """Run an entire conditional law without starting any child executors."""
+    j, row = item
+    analysis = Analysis(reporting) if reporting.saves_files else None
+    samples = model.at_one(row, book).sample(
+        row["anzsim_total"], analysis=analysis, **options
     )
-    samples = model.at_one(row, book).sample(size, analysis=analysis, **options)
-    return samples, analysis
+    if means_only:
+        samples = {k: v.mean() for k, v in samples.items()}
+    return j, row, samples, analysis
 
 
-def _conditional_rows(
-    model, book, rows, total, workers, reporting, run, prefix, options
-):
+def _inner_batch(task, **options):
+    valuation, spec = task
+    return valuation._sample_batch(spec, **options)
+
+
+def _split_rows(model, book, rows, pool, reporting, options, means_only):
+    """Interleave indexed batches from a small number of expensive rows."""
+
+    def tasks():
+        for _, row in rows:
+            valuation = model.at_one(row, book)
+            for spec in batches(row["anzsim_total"]):
+                yield valuation, spec
+
+    simulate = partial(_inner_batch, **options, **reporting.options())
+    results = pool.map(simulate, tasks())
+    for j, row in rows:
+        analysis = Analysis(reporting) if reporting.saves_files else None
+        count = (row["anzsim_total"] + BATCH_SIZE - 1) // BATCH_SIZE
+        samples = collect_samples(islice(results, count), analysis)
+        if means_only:
+            samples = {k: v.mean() for k, v in samples.items()}
+        yield j, row, samples, analysis
+
+
+def _schedule_rows(model, book, remaining, count, pool, reporting, options, means_only):
+    # Do not pickle progress callbacks or invoke them outside the coordinator.
+    reporting = replace(reporting, progress=None)
+    if pool.backend == "process" and count < pool.workers:
+        # At most workers - 1 rows. Avoid serial preparation for small rows.
+        remaining = list(remaining)
+        if any(row["anzsim_total"] > BATCH_SIZE for _, row in remaining):
+            yield from _split_rows(
+                model, book, remaining, pool, reporting, options, means_only
+            )
+            return
+    simulate = partial(
+        _conditional,
+        model=model,
+        book=book,
+        reporting=reporting,
+        options=options,
+        means_only=means_only,
+    )
+    yield from pool.map(simulate, remaining)
+
+
+def _conditional_rows(model, book, rows, total, pool, reporting, run, prefix, options):
     """Restore a prefix, then schedule only unseen scenarios in input order."""
     remaining = enumerate(rows)
     done = 0
@@ -244,16 +309,9 @@ def _conditional_rows(
             yield row, unit.samples, True
             done += 1
 
-    def simulate(item):
-        j, row = item
-        samples, analysis = _conditional(
-            model, book, row, row["anzsim_total"], reporting, **options
-        )
-        if run is None:
-            samples = {k: v.mean() for k, v in samples.items()}
-        return j, row, samples, analysis
-
-    completed = ordered_map(simulate, remaining, workers)
+    completed = _schedule_rows(
+        model, book, remaining, total - done, pool, reporting, options, run is None
+    )
     for j, row, samples, analysis in reporting.track(
         completed, "AC1", model.day, total, initial=done
     ):
@@ -279,6 +337,7 @@ def q_simulation(
     p_sim_results_file,
     *,
     n_workers=1,
+    backend="thread",
     output_path="results",
     seed=42,
     n_inner=1000,
@@ -358,7 +417,10 @@ def q_simulation(
     )
     spec["scenario_ids"] = [r["scenario_id"] for r in rows]
     options = {"method": AC_method, "seed": seed, "scheme": discretization_scheme}
-    with experiment(prefix, spec, positive_int(n_workers), resume) as run:
+    with (
+        execution(n_workers, backend) as pool,
+        experiment(prefix, spec, pool, resume) as run,
+    ):
         if run.complete:
             return _paths(prefix, methods)
         run.meta["attempts"][-1].update(
@@ -367,7 +429,7 @@ def q_simulation(
         results = []
         width = max(counts)
         completed = _conditional_rows(
-            model, book, rows, len(rows), n_workers, reporting, run, prefix, options
+            model, book, rows, len(rows), pool, reporting, run, prefix, options
         )
         for _, result, restored in completed:
             results.append(result)
@@ -400,6 +462,7 @@ def generateData_openIRM(
     n_inner,
     discretization_scheme="exact",
     *,
+    backend="thread",
     seed=42,
     dt=None,
     parameters=None,
@@ -420,7 +483,6 @@ def generateData_openIRM(
     ]
     positive_int(n_inner)
     options = {
-        "n_workers": n_workers,
         "seed": seed,
         "parameters": load_parameters(
             parameters, stage="p", dt=dt, base=projection_base(history_inputs)
@@ -452,22 +514,24 @@ def generateData_openIRM(
         else:
             write_json(index_file, batch)
     files = []
-    for index, day in enumerate(days):
-        stem = f"{output_filename}_{index}_{day}" if output_filename else None
+    with execution(n_workers, backend) as pool:
+        options["backend"] = pool
+        for index, day in enumerate(days):
+            stem = f"{output_filename}_{index}_{day}" if output_filename else None
 
-        def stage_options(folder, stem=stem):
-            exists = (root / folder / f"{stem}_metadata.json").is_file()
-            return {
-                "output_path": root / folder,
-                "output_filename": stem,
-                "resume": resume and exists,
-            }
+            def stage_options(folder, stem=stem):
+                exists = (root / folder / f"{stem}_metadata.json").is_file()
+                return {
+                    "output_path": root / folder,
+                    "output_filename": stem,
+                    "resume": resume and exists,
+                }
 
-        path = p_simulation(
-            day, n_outer, n_inner=n_inner, **stage_options("p_sim"), **options
-        )
-        outputs = q_simulation("both", path, **stage_options("q_sim"), **options)
-        files.append((path, *outputs))
+            path = p_simulation(
+                day, n_outer, n_inner=n_inner, **stage_options("p_sim"), **options
+            )
+            outputs = q_simulation("both", path, **stage_options("q_sim"), **options)
+            files.append((path, *outputs))
     return files
 
 
@@ -479,6 +543,7 @@ def compute_SCR(
     AC_method="both",
     *,
     n_workers=1,
+    backend="thread",
     seed=42,
     discretization_scheme="exact",
     dt=None,
@@ -506,7 +571,6 @@ def compute_SCR(
     model = Model.load(trading_day, p, market_inputs, history_inputs=history_inputs)
     options = {"method": AC_method, "seed": seed, "scheme": discretization_scheme}
     prefix = None
-    context = nullcontext()
     if output_path is not None:
         prefix = _prefix(output_path, output_filename, f"{model.day}_SCR", resume)
         spec = specification(
@@ -519,15 +583,21 @@ def compute_SCR(
             market_inputs,
             reporting,
         )
-        context = experiment(prefix, spec, positive_int(n_workers), resume)
 
-    with context as run:
+    with (
+        execution(n_workers, backend) as pool,
+        (
+            experiment(prefix, spec, pool, resume)
+            if prefix is not None
+            else nullcontext()
+        ) as run,
+    ):
         if run is not None and run.complete:
             return run.meta["scr"]
         zero = Analysis(reporting)
         physical = Analysis(reporting)
         initial = model.at_zero().sample(
-            n_AC0, workers=n_workers, analysis=zero, _checkpoint=run, **options
+            n_AC0, backend=pool, analysis=zero, _checkpoint=run, **options
         )
         book = model.business()[1]
 
@@ -571,7 +641,7 @@ def compute_SCR(
                 book,
                 outer_rows(),
                 n_outer,
-                n_workers,
+                pool,
                 reporting,
                 run,
                 f"{prefix}_AC1",
