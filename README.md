@@ -34,6 +34,12 @@ With uv, you can instead install using `uv pip install -e ".[test]"` in the
 active environment. On Windows, use `.venv\Scripts\python.exe` in place of
 `python` to select the local environment without activating it.
 
+For a guided first run, open the [Python notebook](examples/python/how_to_openIRM.ipynb)
+or the [R Markdown example](examples/R/how_to_openIRM.Rmd). Both start from
+a historical portfolio and compare the two capital estimates for each
+year-end scenario. The [example guide](examples/README.md) covers setup,
+output files and how to reproduce the same run in both languages.
+
 For a first valuation, compare the two estimators using the same market paths.
 
 ```python
