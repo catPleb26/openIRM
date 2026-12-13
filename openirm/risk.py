@@ -3,7 +3,7 @@
 from dataclasses import replace
 
 import numpy as np
-from scipy.optimize import least_squares
+from scipy.optimize import minimize
 from scipy.special import ndtr, ndtri, stdtr, stdtrit
 
 from .inputs import tables
@@ -54,30 +54,39 @@ def sample_risks(rng, n, volatility=0.25):
 
 
 def fit_nss(tenors, yields, initial):
-    """Fit decimal yields. Only the two decay times require nonlinear search."""
+    """Fit stressed decimal yields using the MATLAB log-tenor simplex search.
 
-    def solve(log_tau):
-        basis = nss_basis(tenors, *np.exp(log_tau))
-        beta = np.linalg.lstsq(basis, yields * 100, rcond=1e-10)[0]
-        return beta, basis @ beta - yields * 100
+    Matching the initialization and restart rule matters for the extrapolated
+    27–70 year curve, where different local minima can disagree materially.
+    """
+    target = np.asarray(yields) * 100
 
-    # Limit extrapolation from almost collinear bases far outside the grid.
-    starts = [initial[4:], (1, 8), (8, 1)]
+    def objective(x):
+        if np.any(np.abs(x[4:]) > 50):
+            return np.inf
+        residual = nss_basis(tenors, *np.exp(x[4:])) @ x[:4] - target
+        return residual @ residual
+
+    jitter = np.array([0.02, -0.02, 0.02, -0.02, 0.05, 0.05])
     best = None
-    for start in starts:
-        fit = least_squares(
-            lambda x: solve(x)[1],
-            np.log(start),
-            bounds=np.log([0.05, 100]),
-            max_nfev=150,
+    scale = max(1e-6, np.abs(target).mean())
+    for i in range(5):
+        start = np.array(initial) + i * jitter
+        start[4:] = np.log(start[4:])
+        fit = minimize(
+            objective,
+            start,
+            method="Nelder-Mead",
+            options={"maxfev": 5000, "maxiter": 3000, "xatol": 1e-4, "fatol": 1e-4},
         )
-        if fit.success and (best is None or fit.cost < best.cost):
+        if np.isfinite(fit.fun) and (best is None or fit.fun < best.fun):
             best = fit
-        if fit.success and fit.cost < 1e-12:
+        tau = np.exp(fit.x[4:])
+        if np.sqrt(fit.fun / target.size) <= scale and np.all((tau > 0.1) & (tau < 50)):
             break
-    if best is None:
-        raise ValueError("Stressed NSS curve did not converge")
-    return (*solve(best.x)[0], *np.exp(best.x))
+    if best is None or np.sqrt(best.fun / target.size) > scale:
+        raise ValueError("Stressed NSS curve fit failed the relative RMSE check")
+    return (*best.x[:4], *np.exp(best.x[4:]))
 
 
 def stress_market(market, risks):

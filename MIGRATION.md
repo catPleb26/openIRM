@@ -34,9 +34,12 @@ Philipp Mahler and Maximilian Diehl. Equation numbers refer to the
   discretization bias does not enter the martingale tests.
 * The copula sampler could make stock volatility negative. Truncate at zero
   as in the standalone volatility routine. For curve stresses, add the first
-  three loading vectors directly and fit NSS by linear least squares conditional
-  on two positive decay times (0.05 to 100 years). This replaces a six-variable
-  simplex search. Zero curve shocks preserve the calibration exactly.
+  three loading vectors directly and retain the
+  source simplex search and restart rule. A two-variable least-squares
+  optimization improved the fit on the 27-year grid but changed 60-year
+  yields by up to 184 basis points in the saved example. That altered
+  the valuation of long contracts, so it was discarded. Zero shocks
+  preserve the original curve exactly.
 
 ## Projection and capital
 
