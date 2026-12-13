@@ -82,3 +82,12 @@ streams differ.
 
 For further examples, see the [parallel SCR benchmark](parallel_scr.py)
 and [guarantee study](guarantee_study.py).
+
+## Test both tutorials
+
+From an [editable test installation](../README.md#start-here), run
+`python -m pytest -q tests/test_examples.py`. The tests execute the
+code cells and check the CSV dates, scenario identifiers and draw counts.
+They run without Jupyter or R Markdown rendering packages. The R test
+requires `Rscript` on the search path and is skipped locally if it is
+unavailable. The GitHub Actions test job installs base R.

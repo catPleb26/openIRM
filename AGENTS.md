@@ -28,6 +28,9 @@ python tools/validate_capital.py --backend process --n-workers 4
 - If Ruff is installed, run `python -m ruff check openirm tests tools examples`
   and `python -m ruff format --check openirm tests tools examples`.
 - For documentation-only changes, check links and run affected examples.
+  `python -m pytest -q tests/test_examples.py` executes the Python notebook
+  cells and the R Markdown chunks. Put `Rscript` on PATH for the R test.
+  CI installs base R in the test job.
   For packaging or data changes, install a wheel outside the checkout and
   exercise the affected workflow there to catch missing package data.
 - For MATLAB comparisons and full history validation, follow the
