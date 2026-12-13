@@ -17,6 +17,7 @@ from openirm import (
     Parameters,
     Reporting,
     Valuation,
+    __version__,
     compute_SCR,
     generateData_openIRM,
     load_metadata,
@@ -361,6 +362,7 @@ def test_provenance_and_conflicts(physical, tmp_path):
         spec["inputs"]["p_csv_sha256"]
         == hashlib.sha256(physical.read_bytes()).hexdigest()
     )
+    assert spec["software"]["openirm"] == __version__
     assert spec["software"]["numpy"] == np.__version__
     assert spec["parameters"]["portfolio_size"] == 100
     assert spec["streams"]["batch_size"] == 2048

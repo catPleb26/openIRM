@@ -6,6 +6,7 @@ import sys
 from contextlib import ExitStack
 from pathlib import Path
 
+from ._version import __version__
 from .api import AC0_simulation, compute_SCR, p_simulation, q_simulation
 from .calibration import calibrate
 from .config import read_config
@@ -17,6 +18,7 @@ from .reporting import Reporting
 
 def main():
     parser = argparse.ArgumentParser(prog="openirm")
+    parser.add_argument("--version", action="version", version=f"openirm {__version__}")
     commands = parser.add_subparsers(required=True)
     for name, run, aliases in [
         ("p_simulation", p_simulation, ["outer_simulation"]),

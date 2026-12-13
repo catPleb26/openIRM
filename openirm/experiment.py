@@ -10,13 +10,13 @@ import tempfile
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from uuid import uuid4
 
 import numpy as np
 import scipy
 
+from ._version import __version__
 from .diagnostics import Diagnostics, Estimate
 from .inputs import tables
 from .market import CALIBRATIONS
@@ -82,12 +82,8 @@ def _revision():
 def _software():
     root = Path(__file__).parent
     sources = {p.name: _hash_file(p) for p in root.glob("*.py")}
-    try:
-        release = version("openirm")
-    except PackageNotFoundError:
-        release = "source"
     return {
-        "openirm": release,
+        "openirm": __version__,
         "source_sha256": _digest(_json(sources).encode()),
         "python": platform.python_version(),
         "system": platform.system(),

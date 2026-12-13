@@ -1,5 +1,6 @@
 """Native Python implementation of openIRM."""
 
+from ._version import __version__
 from .api import (
     AC0_simulation,
     compute_SCR,
@@ -42,6 +43,7 @@ __all__ = [
     "RiskParameters",
     "Valuation",
     "YieldPCA",
+    "__version__",
     "calibrate",
     "compute_SCR",
     "fit_equity_volatility",

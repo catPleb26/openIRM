@@ -1,0 +1,6 @@
+include CHANGELOG.md
+include docs/*.md
+include examples/README.md examples/*.py
+include examples/python/how_to_openIRM.ipynb examples/R/how_to_openIRM.Rmd
+include tools/validate_capital.py tools/check_dist.py tools/check_wheel.py
+include tests/*.py
