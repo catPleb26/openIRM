@@ -1,0 +1,130 @@
+from dataclasses import replace
+
+import numpy as np
+import pytest
+
+from openirm.alm import Balance, opening, project, revalue
+from openirm.contracts import Parameters, Portfolio, outer_year, runoff
+from openirm.inputs import historical
+from openirm.market import Market, scenarios
+
+
+def check_identities(t, book, balance, p):
+    def previous(initial, series):
+        return np.vstack([np.full(series.shape[1], initial), series[:-1]])
+
+    def equal(left, right):
+        np.testing.assert_allclose(
+            left, right, atol=2e-12 * max(1, book.reserve), rtol=2e-12
+        )
+
+    v = t["reserve"]
+    start = previous(book.reserve, v) + t["premium"]
+    exits = t["death"] + t["maturity"] + t["surrender"] / p.theta
+    # Proposition 1, all three recursions, from independently aggregated exits
+    a = t["guaranteed"]
+    a_start = previous(book.count @ book.guaranteed, a) + t["premium"]
+    equal(a, p.guaranteed_growth * a_start - t["guaranteed_exits"])
+    b = t["bonus"]
+    growth = 1 + t["declared"]
+    equal(
+        b,
+        growth * previous(book.count @ book.bonus, b)
+        + (growth - p.guaranteed_growth) * a_start
+        - (exits - t["guaranteed_exits"]),
+    )
+    equal(v, growth * start - exits)
+    # Theorem 2.1, equation 37, and Corollary 5.5
+    own = t["free"] + t["equity"]
+    equal(t["stock"] + t["cash"] + t["bonds"], own + v + t["loans"])
+    equal(
+        own,
+        previous(balance.free + balance.equity, own) + t["surplus"] + t["contribution"],
+    )
+    equal(t["surplus"] + t["benefits"], start - v + t["market_gain"] - t["debt_gain"])
+    assert np.all(t["declared"] >= p.guaranteed_growth - 1)
+    assert np.min(t["free"]) >= 0 and np.min(t["equity"]) >= 0
+
+
+def check_capital(result, book):
+    t = result.trace
+    discount = t["discount"]
+    before = np.vstack([np.ones(discount.shape[1]), discount[:-1]])
+    # Pathwise difference = discounted trading error. This also catches
+    # mistakes in premium, loan, contribution and terminal settlement timing.
+    residual = (
+        (t["invested"] + t["market_gain"]) * discount - t["invested"] * before
+    ).sum(axis=0)
+    np.testing.assert_allclose(
+        result.indirect - result.direct, residual, atol=book.reserve * 1e-10, rtol=1e-11
+    )
+
+
+@pytest.mark.parametrize("dt", [1, 0.25, 1 / 12])
+def test_annual_declaration_and_credit(dt):
+    p = Parameters(dt=dt, target=0)
+    m = replace(Market.load("2022-10-15"), beta_x=0, beta_y=0, vola=0)
+    book = Portfolio(*(np.array([x], float) for x in [0, 55, 55 + dt, 1, 100, 0, 1]))
+    prices = m.bond(0, np.arange(1, p.term) * dt)
+    held = np.zeros(p.term - 1)
+    held[-1] = 110 / prices[-1]
+    bs = Balance(0, 0, held, held * 0, 10, 0, 0)
+    flows = runoff(book, 2022, p, 4)
+    result = project(
+        bs,
+        book,
+        flows,
+        scenarios(m, np.random.default_rng(42), 1, len(flows), dt, p.term),
+        p,
+        trace=True,
+    )
+    t = result.trace
+    check_identities(t, book, bs, p)
+    check_capital(result, book)
+    assert t["bridge"][0] > 0 and t["new_loan"][0] == 9
+    assert t["repayment"].max() > 0
+    assert t["surrender"].max() == 0
+    # Eq. 58, including the opening bridge and start-of-period premium.
+    expected = 100 + 1 - m.bond(0, dt) * 101 * p.guaranteed_growth
+    np.testing.assert_allclose(result.direct, expected, atol=1e-10)
+    np.testing.assert_allclose(result.indirect, expected, atol=1e-10)
+
+
+def test_outer_and_stressed_runoff():
+    m = Market.load("2020-01-03")
+    p = Parameters()
+    accounts, baskets, ratios = historical("2020-01-03")
+    accounts[-1] *= 365 * p.dt
+    book = Portfolio(*accounts)
+    prices = m.bond(0, np.arange(1, p.term) * p.dt)
+    bs = opening(book, ratios, baskets, prices, p)
+    rng = np.random.default_rng(23)
+    flows, book1 = outer_year(book, 2020, p, rng, p.growth(bs.free, book.reserve))
+    outer = project(
+        bs,
+        book,
+        flows,
+        scenarios(m, rng, 25, len(flows), p.dt, p.term, measure="P"),
+        p,
+        outer=True,
+        trace=True,
+    )
+    check_identities(outer.trace, book, bs, p)
+    np.testing.assert_allclose(outer.trace["reserve"][-1], book1.reserve)
+    stressed, cost = revalue(bs, prices, prices, 0.1, p)
+    assert cost > 0
+    flows = runoff(book, 2020, p, 65, mortality=1.2, lapse=1.5, mass=0.6)
+    result = project(
+        stressed,
+        book,
+        flows,
+        scenarios(m, rng, 64, len(flows), p.dt, p.term),
+        p,
+        trace=True,
+    )
+    check_identities(result.trace, book, stressed, p)
+    check_capital(result, book)
+    assert result.trace["contribution"].max() > 0
+    assert np.all(result.trace["reserve"][-1] == 0)
+    with pytest.raises(ValueError, match="maturities"):
+        runoff(book, 2020, p, 1)

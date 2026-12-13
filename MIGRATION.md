@@ -37,3 +37,31 @@ Philipp Mahler and Maximilian Diehl. Equation numbers refer to the
   three loading vectors directly and fit NSS by linear least squares conditional
   on two positive decay times (0.05 to 100 years). This replaces a six-variable
   simplex search. Zero curve shocks preserve the calibration exactly.
+
+## Projection and capital
+
+* `Load_Date_Measure_Market.m` fixes the calendar year at 2022 and new
+  entrants in `Simulate_New_Business.m` use end-of-period ages. Use the actual
+  calendar year and age at the start of the period (eq. 15). Use the floor
+  of ages to group contracts as in section 2.3.1, with count-weighted
+  accounts. Scale the Poisson intensity with dt, so nonquarterly cohorts
+  remain Poisson and do not require rounding a scaled draw.
+* For dt = 1, the remainder in `declare_interest_rate.m` never equals one.
+  Declare at zero-based steps divisible by periods per year (eq. 13).
+  Use the defined guarantee for the empty-book case. Convert the three-year
+  bond term after applying dt overrides, instead of freezing it at 12 steps.
+* `available_capital_direct.m` omits any opening bridge and adds the entire
+  closing loan balance to the last cash flow. A bridge created on the last
+  date already finances a benefit or repayment included at that date.
+  Deduct an opening bridge at par and settle only outstanding issued bonds
+  at the end. Intermediate bridge creation and settlement cancel at the
+  same instant. A deterministic test with bridging, refinancing and a
+  closing shortfall failed before this change and passes with it.
+* The direct estimator uses explicit policyholder and bank cash flows. The
+  indirect estimator independently values terminal equity plus free reserve
+  net of future contributions. An initial injection after stress is already
+  in opening assets. It is not a future contribution. Theorem 5.8 assumes
+  in-force business, zero cost of capital, ANAV = NAV and full runoff.
+  The implementation refuses early truncation. Remark 5.9 allows different
+  pathwise values. Their difference equals the realized discounted trading
+  error when the terminal technical reserve is zero.
