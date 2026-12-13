@@ -5,6 +5,7 @@ import argparse
 import numpy as np
 
 from openirm import Analysis, Model
+from openirm.pca import CURVE_STRESSES, DEFAULT_CURVE_STRESS
 
 
 def print_header():
@@ -36,10 +37,15 @@ def check(valuation, n, label):
 
 
 def main():
-    argparse.ArgumentParser(description=__doc__).parse_args()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--curve-stress", choices=CURVE_STRESSES, default=DEFAULT_CURVE_STRESS
+    )
+    args = parser.parse_args()
+    print("Conditional curve method", args.curve_stress)
     print_header()
     for year in range(2016, 2024):
-        model = Model.load(f"{year}-10-15")
+        model = Model.load(f"{year}-10-15", {"curve_stress": args.curve_stress})
         check(model.at_zero(), 8192, "AC0")
         row = next(model.outer(1))
         check(model.at_one(row, model.business()[1]), 8192, "AC1")

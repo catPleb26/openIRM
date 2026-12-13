@@ -2,12 +2,16 @@
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 from scipy.linalg import expm
 from scipy.special import roots_legendre
 
 from .inputs import DATA, calibration, numeric_rows, parse_day
+
+if TYPE_CHECKING:
+    from .pca import CurveShock
 
 _NODES, _WEIGHTS = roots_legendre(96)
 
@@ -76,6 +80,7 @@ class Market:
     vola: float
     rate_date: str | None = None
     curve_date: str | None = None
+    curve_shock: "CurveShock | None" = None
 
     @classmethod
     def load(cls, day, folder=DATA, source="Sim", *, history=None):
@@ -104,8 +109,17 @@ class Market:
                 "Invalid mean reversion, NSS times, volatility or correlation"
             )
 
-    def yield_rate(self, t):
+    def _base_yield(self, t):
         return nss_basis(t, *self.nss[4:]) @ self.nss[:4] / 100
+
+    def yield_rate(self, t):
+        """Effective initial zero yield, including the optional PCA shock."""
+        base = self._base_yield(t)
+        return (
+            base
+            if self.curve_shock is None
+            else base + self.curve_shock.yield_change(t)
+        )
 
     def expectations(self, t, measure="Q"):
         """Return E[r(t)] and E[log(S(t)/S(0))] for zero initial OU factors."""
@@ -130,7 +144,8 @@ class Market:
         forward = (b0 + (b1 + b2 * u) * np.exp(-u) + b3 * v * np.exp(-v)) / 100
         x = self.beta_x * loading(self.alpha_x, t)
         y = self.beta_y * loading(self.alpha_y, t)
-        return forward + 0.5 * (x * x + y * y) + self.rho_xy * x * y
+        base = forward + 0.5 * (x * x + y * y) + self.rho_xy * x * y
+        return base if self.curve_shock is None else base + self.curve_shock.forward(t)
 
     def variance(self, t):
         """Conditional variance of the integrated rate over a tenor t (eq. 5)."""
@@ -155,7 +170,8 @@ class Market:
         )
 
     def integrated_shift(self, t):
-        return self.yield_rate(t) * t + 0.5 * self.variance(t)
+        base = self._base_yield(t) * t + 0.5 * self.variance(t)
+        return base if self.curve_shock is None else base + self.curve_shock.integral(t)
 
     def log_base(self, t, tenor):
         return (

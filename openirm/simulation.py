@@ -206,7 +206,7 @@ class Model:
             pca = YieldPCA.from_json(
                 Path(market_inputs) / "pca.json", sha256=p.pca_sha256
             )
-            if len(pca.tenors) < 6:
+            if p.curve_stress == "nss_legacy" and len(pca.tenors) < 6:
                 raise ValueError("NSS stress fitting needs at least six tenors")
         if p.stock_drift is not None:
             market = replace(market, drift=p.stock_drift)
@@ -311,6 +311,10 @@ class Model:
 
         reserve = book.reserve
         settings = p.settings(changed_only=True)
+        # Older P files omit these keys and used the NSS refit implicitly.
+        settings.update(
+            curve_stress=p.curve_stress, forward_decay_years=p.forward_decay_years
+        )
         encoded = json.dumps(settings, separators=(",", ":"))
         # Ratios alone cannot represent negative equity or an empty book.
         save_amounts = not p.contributions or reserve == 0
@@ -347,8 +351,7 @@ class Model:
                 row.update(projection_dt=p.dt, technical_reserve_1y=reserve)
                 if self.history_id:
                     row["history_id"] = self.history_id
-                if settings:
-                    row["model_parameters"] = encoded
+                row["model_parameters"] = encoded
                 if save_amounts:
                     row.update(
                         assets_1y=assets[j], free_1y=b.free[j], equity_1y=b.equity[j]
@@ -373,6 +376,16 @@ class Model:
         fields = ("g", "xcurrent", "xexit", "delta0", "A0", "B0", "P0")
         book = Portfolio(*(raw[key] for key in fields))
         return replace(book, premium=book.premium * 4 * self.parameters.dt)
+
+    def stressed_market(self, risks):
+        """Apply one scenario's risk factors to the original market."""
+        return stress_market(
+            self.market,
+            risks,
+            pca=self.pca,
+            curve_stress=self.parameters.curve_stress,
+            forward_decay_years=self.parameters.forward_decay_years,
+        )
 
     def at_one(self, row, book):
         """Rebuild the time-one ladder, apply shocks and prepare one Q valuation."""
@@ -450,7 +463,7 @@ class Model:
             issued=reconcile(issued, issued_value),
         )
         risks = [float(row[k]) for k in NAMES]
-        stressed = stress_market(self.market, risks, pca=self.pca)
+        stressed = self.stressed_market(risks)
         new_prices = stressed.bond(1, tenors, *initial[:2])
         state, cost = revalue(state, prices, new_prices, risks[4], p)
         flows = runoff(

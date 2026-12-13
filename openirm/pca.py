@@ -4,14 +4,19 @@ import hashlib
 import json
 from dataclasses import dataclass, replace
 from datetime import date
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
+from scipy.interpolate import CubicSpline
 
-from .inputs import DATA, numeric_rows
+from .inputs import DATA, numeric_rows, tables
 from .market import NSS_FIELDS, nss_basis, source_files
 
 TENORS = tuple(np.arange(1, 109) * 0.25)
+CURVE_STRESSES = ("pca_direct", "nss_legacy")
+DEFAULT_CURVE_STRESS = "pca_direct"
+DEFAULT_FORWARD_DECAY_YEARS = 10.0
 
 
 def _grid(tenors):
@@ -105,6 +110,59 @@ class YieldPCA:
             return cls(**data)
         except TypeError as exc:
             raise ValueError("Invalid PCA file") from exc
+
+
+def stress_grid(pca):
+    """Return maturities in years and changes in decimal yields per unit score."""
+    if pca is None:
+        return np.asarray(TENORS), tables()[1]
+    return pca.tenors, pca.loadings
+
+
+@lru_cache(maxsize=8)
+def _integrated_loadings(pca):
+    # YieldPCA owns read-only arrays and uses identity equality. Share the
+    # three interpolants across scenarios without serializing them in pca.json.
+    t, loadings = stress_grid(pca)
+    return CubicSpline(
+        np.r_[0.0, t],
+        np.vstack((np.zeros(3), t[:, None] * loadings)),
+        bc_type="natural",
+        extrapolate=False,
+    )
+
+
+@dataclass(frozen=True)
+class CurveShock:
+    """Change H(T) in negative log discount and its forward derivative."""
+
+    scores: tuple[float, float, float]
+    decay_years: float
+    pca: YieldPCA | None = None
+
+    def integral(self, t):
+        spline = _integrated_loadings(self.pca)
+        end = spline.x[-1]
+        extra = np.maximum(np.asarray(t) - end, 0.0)
+        # Integral of the exponentially decaying forward shock beyond end.
+        weight = -self.decay_years * np.expm1(-extra / self.decay_years)
+        return (
+            spline(np.minimum(t, end)) + weight[..., None] * spline(end, 1)
+        ) @ self.scores
+
+    def forward(self, t):
+        spline = _integrated_loadings(self.pca)
+        end = spline.x[-1]
+        extra = np.maximum(np.asarray(t) - end, 0.0)
+        return (spline(np.minimum(t, end), 1) @ self.scores) * np.exp(
+            -extra / self.decay_years
+        )
+
+    def yield_change(self, t):
+        t = np.asarray(t, dtype=float)
+        return np.divide(
+            self.integral(t), t, out=np.full_like(t, self.forward(0.0)), where=t != 0
+        )
 
 
 def fit_yield_pca(yields, tenors=TENORS):

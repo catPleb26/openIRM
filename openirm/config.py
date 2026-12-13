@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 
 from .market import CALIBRATIONS
+from .pca import CURVE_STRESSES, DEFAULT_CURVE_STRESS, DEFAULT_FORWARD_DECAY_YEARS
 from .risk import RiskParameters
 
 
@@ -59,12 +60,16 @@ class Parameters:
     stock_volatility: float | None = None
     risks: RiskParameters = field(default_factory=RiskParameters)
     pca_sha256: str | None = None
+    curve_stress: str = DEFAULT_CURVE_STRESS
+    forward_decay_years: float = DEFAULT_FORWARD_DECAY_YEARS
 
     def __post_init__(self):
         if not isinstance(self.risks, RiskParameters):
             raise TypeError("Expected RiskParameters")
         if self.calib_source not in CALIBRATIONS:
             raise ValueError(f"Unknown calibration source {self.calib_source}")
+        if self.curve_stress not in CURVE_STRESSES:
+            raise ValueError(f"Unknown curve_stress {self.curve_stress}")
         if self.pca_sha256 is not None and (
             not isinstance(self.pca_sha256, str)
             or len(self.pca_sha256) != 64
@@ -72,7 +77,10 @@ class Parameters:
         ):
             raise ValueError("Expected lowercase pca_sha256 digest")
         for key, value in vars(self).items():
-            if key in ("risks", "calib_source", "pca_sha256") or value is None:
+            if (
+                key in ("risks", "calib_source", "pca_sha256", "curve_stress")
+                or value is None
+            ):
                 continue
             if key in ("new_business", "contributions"):
                 if not isinstance(value, bool):
@@ -83,6 +91,8 @@ class Parameters:
                 or not np.isfinite(value)
             ):
                 raise ValueError(f"Expected a finite number for {key}")
+        if self.forward_decay_years is None or self.forward_decay_years <= 0:
+            raise ValueError("forward_decay_years must be positive")
         if self.portfolio_size is not None and (
             not isinstance(self.portfolio_size, int) or self.portfolio_size < 1
         ):
@@ -218,7 +228,7 @@ def read_config(path):
 
 
 def _parse_value(key, value):
-    if key in ("calib_source", "pca_sha256"):
+    if key in ("calib_source", "pca_sha256", "curve_stress"):
         return value
     if key == "risk_correlation":
         return json.loads(value) if isinstance(value, str) else value

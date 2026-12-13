@@ -11,6 +11,7 @@ from .calibration import calibrate
 from .config import read_config
 from .history import History, HistoryConfig, generate_history
 from .market import CALIBRATIONS
+from .pca import CURVE_STRESSES
 from .reporting import Reporting
 
 
@@ -37,6 +38,16 @@ def main():
             )
         if run in (p_simulation, q_simulation, compute_SCR):
             cmd.add_argument("--n-inner", type=int)
+            cmd.add_argument(
+                "--curve-stress",
+                choices=CURVE_STRESSES,
+                help="AC1 curve method. New simulations use pca_direct. Q inherits P.",
+            )
+            cmd.add_argument(
+                "--forward-decay-years",
+                type=float,
+                help="Exponential time scale beyond the last PCA tenor (default 10 years)",
+            )
         if run == q_simulation:
             cmd.add_argument("--p-sim-results-file", required=True)
             cmd.add_argument(
@@ -160,6 +171,10 @@ def main():
             print(run(**args))
             return
         config = read_config(args["parameters"]) if args["parameters"] else {}
+        for key in ("curve_stress", "forward_decay_years"):
+            override = args.pop(key, None)
+            if override is not None:
+                config[key] = override
         args["parameters"] = config
         if run != q_simulation:
             if args["trading_day"] is None:

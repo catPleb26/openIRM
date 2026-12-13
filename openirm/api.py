@@ -312,14 +312,25 @@ def q_simulation(
         settings = json.loads(recorded)
         if not isinstance(settings, dict):
             raise ValueError("Expected a JSON object in model_parameters")
+        settings.setdefault("curve_stress", "nss_legacy")
         base = load_parameters(settings)
     else:
-        base = load_parameters(dt=float(first.get("projection_dt", 0.25)))
+        base = load_parameters(
+            {"curve_stress": "nss_legacy"}, dt=float(first.get("projection_dt", 0.25))
+        )
     p = load_parameters(parameters, stage="q", dt=dt, base=base)
     if "technical_reserve_1y" in first:
         for name, value in vars(base).items():
             if (
-                name not in ("ac0_target", "ac0_years", "q_target", "q_years")
+                name
+                not in (
+                    "ac0_target",
+                    "ac0_years",
+                    "q_target",
+                    "q_years",
+                    "curve_stress",
+                    "forward_decay_years",
+                )
                 and getattr(p, name) != value
             ):
                 raise ValueError(f"{name} conflicts with the P configuration")
