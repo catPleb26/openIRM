@@ -4,8 +4,13 @@ Simulate the balance sheet of an artificial life insurer, value available capita
 from two perspectives, and estimate the one-year Solvency Capital Requirement.
 This is a native NumPy/SciPy port of openIRM MATLAB 1.1.5, based on the
 [European Actuarial Journal paper](https://doi.org/10.1007/s13385-025-00435-6).
-It includes 2,676 daily opening portfolios from 2016-09-01 through 2023-12-29.
-The standard workflow runs offline without MATLAB or the MATLAB Runtime.
+
+This migration was done by Mark-Oliver Wolf and GPT-6.3 Astra High Thinking.
+Please remember to cite the [European Actuarial Journal paper](https://doi.org/10.1007/s13385-025-00435-6) if you used openIRM for your research.
+
+## Abstract
+
+We introduce `openIRM`, the Internal Risk Model of an artificial life insurer, designed to allow an easy benchmarking of nested simulation techniques for Solvency Capital Requirement (SCR) estimation under Solvency II and other actuarial methods. `openIRM` integrates an economic scenario generator and a cash flow projection model, enabling the computation of the available capital (basic own funds) through both the direct and indirect method. Leveraging a two-factor Gaussian model for stochastic short rates and a generalized Black-Scholes model for stock dynamics, the framework supports policyholder investments via guaranteed minimum-income benefit contracts. We extend the asset-liability management model by Diehl et al. (2022), and prove the theoretical convergence of the direct and indirect method under appropriate assumptions. Calibrated using interest rate caps from 2016 to the end of 2023, `openIRM` allows estimation of available capital distributions and SCR dynamics for each trading day in that range.
 
 ## Start here
 
