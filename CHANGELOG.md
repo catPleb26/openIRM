@@ -1,10 +1,13 @@
 # Changelog
 
-## Unreleased
+## 2.0.1
 
 - Added a machine-readable citation for the Python package and journal article.
 - Consolidated usage guides and linked previous studies to the 2.0.0 archive.
 - Added an installed-package check for saving and resuming CLI experiments.
+
+Model calculations and inputs are unchanged. Finish existing checkpoints
+with version 2.0.0 because the software version is part of the experiment ID.
 
 ## 2.0.0
 

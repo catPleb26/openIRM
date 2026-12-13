@@ -18,8 +18,8 @@ python -m pip install openirm
 python -m openirm --version
 ```
 
-To reproduce the [2.0.0 release](https://pypi.org/project/openirm/2.0.0/),
-use `python -m pip install "openirm==2.0.0"`. See the [changelog](CHANGELOG.md)
+To reproduce the [2.0.1 release](https://pypi.org/project/openirm/2.0.1/),
+use `python -m pip install "openirm==2.0.1"`. See the [changelog](CHANGELOG.md)
 for compatibility with earlier versions. The examples below use
 `python -m openirm` so the command runs with the same interpreter as pip.
 This also works when the `openirm` launcher is missing from PATH or

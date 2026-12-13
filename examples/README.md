@@ -20,7 +20,7 @@ python -m pip install openirm
 python -m openirm --version
 ```
 
-For the exact 2.0.0 release, use `python -m pip install "openirm==2.0.0"`.
+For the exact 2.0.1 release, use `python -m pip install "openirm==2.0.1"`.
 If you already have a checkout, run the commands below from
 `examples/python` or `examples/R`, respectively.
 

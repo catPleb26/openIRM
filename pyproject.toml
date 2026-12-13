@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "openirm"
-version = "2.0.0"
+version = "2.0.1"
 description = "Nested Monte Carlo simulation of available capital and solvency risk for a life insurer"
 readme = "docs/PYPI.md"
 authors = [{name = "Mark-Oliver Wolf"}]

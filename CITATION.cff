@@ -11,7 +11,7 @@ authors:
 repository-code: "https://github.com/catPleb26/openIRM"
 url: "https://pypi.org/project/openirm/"
 license: MIT
-version: "2.0.0"
+version: "2.0.1"
 date-released: "2026-12-13"
 preferred-citation:
   type: article

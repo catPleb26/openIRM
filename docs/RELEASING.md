@@ -52,7 +52,7 @@ python -m pip install build twine PyYAML
 out=$(mktemp -d)
 python -m build --outdir "$out/dist"
 python -m twine check --strict "$out"/dist/*
-python tools/check_dist.py "$out/dist" --tag v2.0.0
+python tools/check_dist.py "$out/dist" --tag v2.0.1
 python -m venv "$out/venv"
 "$out/venv/bin/python" -m pip install "$out"/dist/*.whl
 "$out/venv/bin/python" -m pip check
@@ -68,7 +68,7 @@ $out = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
 python -m build --outdir "$out\dist"
 $files = (Get-ChildItem "$out\dist" -File).FullName
 python -m twine check --strict $files
-python tools/check_dist.py "$out\dist" --tag v2.0.0
+python tools/check_dist.py "$out\dist" --tag v2.0.1
 python -m venv "$out\venv"
 $python = "$out\venv\Scripts\python.exe"
 $wheel = (Get-ChildItem "$out\dist" -Filter *.whl).FullName
@@ -114,10 +114,10 @@ The full test suite and both capital checks run on Linux with Python 3.14.
    capital checks, and installs the wheel on all three platforms. Approve
    the environment if configured. CI artifacts are retained for one day.
 4. Verify both files on PyPI. From outside the checkout in a fresh virtual
-   environment, replace `2.0.0` with the new version and run
+   environment, replace `2.0.1` with the new version and run
 
    ```sh
-   python -m pip install "openirm==2.0.0"
+   python -m pip install "openirm==2.0.1"
    python -m pip check
    python -m openirm --version
    python -m openirm scr --trading-day 2022-10-15 --n-outer 2 --n-inner 8 --n-ac0 32
