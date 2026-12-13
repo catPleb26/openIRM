@@ -27,8 +27,11 @@ jobs:
           python-version: "3.14"
           cache: pip
           cache-dependency-path: pyproject.toml
-      - name: Install openIRM and test dependencies
-        run: python -m pip install -e ".[test]"
+      - name: Install openIRM and test dependencies in a virtual environment
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install -e ".[test]"
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
       - name: Install base R for the R Markdown example
         if: matrix.name == 'Tests'
         run: |
