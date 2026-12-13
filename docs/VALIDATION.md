@@ -1,11 +1,21 @@
 # Validation results
 
 The migration was tested with CPython 3.12 and 3.14 on Windows using NumPy
-2.5.5 and SciPy 1.18.1. The final Python 3.14 run passed 26 tests. A wheel
+2.5.5 and SciPy 1.18.1. The original Python 3.14 run passed 26 tests. A wheel
 installation loaded all 2,676 dates and ran a nested simulation from an
 isolated import directory. All 89 calibration dates completed a smoke test
 of AC0, P and conditional AC1. The three schemes were also exercised with
 annual, half-yearly, tenth-year and monthly steps on 2022-10-15.
+
+The model configuration branch passed all 59 tests on CPython 3.14,
+including the original suite. The added cases cover a deterministic
+benefit payment with protected stock and a binding cap, a synthetic book
+with custom management and arrival settings, and paired AC0 and AC1 checks
+on 4,096 paths each. With matching sample counts and seeds, the saved
+SCR draws match the standalone AC files byte for byte. All 16 date-based
+comparisons below, nine MATLAB stress cases and 22 archived estimates
+passed again. The largest absolute paired statistic was 1.576 across the
+16 dates and stages, below the four-standard-error threshold.
 
 ## What is checked
 

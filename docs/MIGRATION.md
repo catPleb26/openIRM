@@ -19,7 +19,32 @@ Philipp Mahler and Maximilian Diehl. Equation numbers refer to the
   compares each array with the originals and checks the opening bond valuation.
   See the [migration tools](../tools/migration/README.md) for all commands.
 
+## Configurable projections
+
+* MATLAB's `reallocation_of_assets.m` subtracts protected stock from
+  liquid capital, then adds it back before applying the target. For a low
+  target this can sell protected shares. For a high target the formula
+  can exceed `pimax`. Python enforces the protected amount and the cap
+  at reallocation, with purchases limited by available funds. Settlement
+  preserves the same fraction of marked shares as MATLAB. The published
+  settings use zero protection and targets below the cap.
+* The historical P ratios alone cannot represent negative shareholder
+  equity reliably, or a zero reserve with remaining free funds. For disabled
+  contributions or an empty year-one book, native P rows also record assets,
+  free funds and equity. Q checks these amounts against the balance sheet
+  and surviving bond quantities.
+* The one-year SCR horizon and complete closed-book runoff remain mandatory.
+  See [configuration](CONFIGURATION.md) for the stage-specific meaning of
+  `pitarget`, `simend` and the new business switch.
+
 ## Market and risk factors
+
+* The additional OIS input tables run in reverse date order. Select each
+  fit by date. At mean reversion speeds below 0.001 the variance formula
+  loses precision through cancellation. Integrate the same covariance
+  kernel by Gauss–Legendre quadrature in this case. The archived OIS
+  parameters for 2018-07-13 include opposing levels of order 10¹⁷ for
+  OIS_1. P stops on unrepresentable prices and leaves the fit unchanged.
 
 * In `exact_joint_interest_sampling.m`, the P drift is volatility times lambda.
   Equation 2 and the Euler and OUexact routines use lambda as the long-run level.
