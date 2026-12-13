@@ -47,7 +47,9 @@ conditional expectation**. Individual paths can differ substantially. See
 [validation results](docs/VALIDATION.md) and the [correction log](docs/MIGRATION.md).
 
 Run `python tools/validate_capital.py` for the 16 date-based checks using
-only the bundled inputs. The [migration tools](tools/migration/README.md)
+only the bundled inputs. [GitHub Actions](.github/workflows/ci.yml) runs
+these checks and the test suite as independent jobs on every push and
+pull request. The [migration tools](tools/migration/README.md)
 cover conversion, archived MATLAB comparisons and nine additional stress cases.
 
 ## Nested simulation
