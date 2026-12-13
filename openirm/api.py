@@ -12,6 +12,7 @@ import numpy as np
 
 from .config import load_parameters
 from .experiment import Batch, experiment, scenario_stream, specification, write_json
+from .history import as_history, projection_base
 from .inputs import DATA, parse_day
 from .reporting import Analysis, Reporting
 from .simulation import Model, ordered_map, positive_int
@@ -76,13 +77,17 @@ def p_simulation(
     dt=None,
     parameters=None,
     market_inputs=DATA,
+    history_inputs=None,
     reporting=_NO_REPORTS,
     resume=False,
     n_inner=None,
 ):
     """Project one physical year and save sufficient state for q_simulation."""
-    p = load_parameters(parameters, stage="p", dt=dt)
-    model = Model.load(trading_day, p, market_inputs)
+    history_inputs = as_history(history_inputs)
+    p = load_parameters(
+        parameters, stage="p", dt=dt, base=projection_base(history_inputs)
+    )
+    model = Model.load(trading_day, p, market_inputs, history_inputs=history_inputs)
     prefix = _prefix(output_path, output_filename, f"{model.day}_P", resume)
     counts = {"outer": positive_int(n_outer)}
     if n_inner is not None:
@@ -131,13 +136,17 @@ def AC0_simulation(
     dt=None,
     parameters=None,
     market_inputs=DATA,
+    history_inputs=None,
     reporting=_NO_REPORTS,
     resume=False,
 ):
     """Value today's in-force business and write one row of Q realizations."""
     methods = _methods(AC_method)
-    p = load_parameters(parameters, stage="ac0", dt=dt)
-    model = Model.load(trading_day, p, market_inputs)
+    history_inputs = as_history(history_inputs)
+    p = load_parameters(
+        parameters, stage="ac0", dt=dt, base=projection_base(history_inputs)
+    )
+    model = Model.load(trading_day, p, market_inputs, history_inputs=history_inputs)
     prefix = _prefix(output_path, output_filename, f"{model.day}_AC0", resume)
     spec = specification(
         model,
@@ -172,7 +181,7 @@ def AC0_simulation(
     return paths
 
 
-def _read_rows(path, n_inner):
+def _read_rows(path, n_inner, history=None):
     with Path(path).open(encoding="utf-8-sig", newline="") as f:
         reader = csv.DictReader(f)
         fields = reader.fieldnames or []
@@ -201,7 +210,7 @@ def _read_rows(path, n_inner):
         day = row["calib_date"]
         if "." in day:
             day = datetime.strptime(day, "%d.%m.%Y").date().isoformat()
-        row["calib_date"] = parse_day(day).isoformat()
+        row["calib_date"] = parse_day(day, history).isoformat()
         size = float(row[count]) if count else positive_int(n_inner)
         if int(size) != size:
             raise ValueError("Inner sample size must be an integer")
@@ -280,6 +289,7 @@ def q_simulation(
     dt=None,
     parameters=None,
     market_inputs=DATA,
+    history_inputs=None,
     reporting=_NO_REPORTS,
     resume=False,
     legacy_source=None,
@@ -289,7 +299,11 @@ def q_simulation(
     if save_policy not in ("periodic", "every_row", "final_only"):
         raise ValueError("Invalid save policy")
     positive_int(checkpoint_interval)
-    rows = _read_rows(p_sim_results_file, n_inner)
+    history_inputs = as_history(history_inputs)
+    rows = _read_rows(p_sim_results_file, n_inner, history_inputs)
+    expected = history_inputs.identifier if history_inputs else None
+    if any(row.get("history_id") != expected for row in rows):
+        raise ValueError("Supply the same history_inputs used for P")
     first = rows[0]
     recorded = first.get("model_parameters")
     if any(row.get("model_parameters") != recorded for row in rows):
@@ -309,7 +323,9 @@ def q_simulation(
                 and getattr(p, name) != value
             ):
                 raise ValueError(f"{name} conflicts with the P configuration")
-    model = Model.load(first["calib_date"], p, market_inputs)
+    model = Model.load(
+        first["calib_date"], p, market_inputs, history_inputs=history_inputs
+    )
     book = (
         model.business()[1]
         if "technical_reserve_1y" in first
@@ -377,6 +393,7 @@ def generateData_openIRM(
     dt=None,
     parameters=None,
     market_inputs=DATA,
+    history_inputs=None,
     reporting=_NO_REPORTS,
     resume=False,
     output_filename=None,
@@ -384,8 +401,9 @@ def generateData_openIRM(
     """Run P and both Q methods for each non-comment date in the input file."""
     root = Path(results_path)
     lines = Path(dates_file).read_text(encoding="utf-8-sig").splitlines()
+    history_inputs = as_history(history_inputs)
     days = [
-        parse_day(s.strip())
+        parse_day(s.strip(), history_inputs)
         for s in lines
         if s.strip() and not s.lstrip().startswith("%")
     ]
@@ -393,7 +411,10 @@ def generateData_openIRM(
     options = {
         "n_workers": n_workers,
         "seed": seed,
-        "parameters": load_parameters(parameters, stage="p", dt=dt),
+        "parameters": load_parameters(
+            parameters, stage="p", dt=dt, base=projection_base(history_inputs)
+        ),
+        "history_inputs": history_inputs,
         "market_inputs": market_inputs,
         "reporting": reporting,
         "discretization_scheme": discretization_scheme,
@@ -406,6 +427,7 @@ def generateData_openIRM(
         batch = {
             "days": [str(day) for day in days],
             "seed": int(seed),
+            "history_id": history_inputs.identifier if history_inputs else None,
             "outer": positive_int(n_outer),
             "inner": positive_int(n_inner),
             "scheme": discretization_scheme,
@@ -451,6 +473,7 @@ def compute_SCR(
     dt=None,
     parameters=None,
     market_inputs=DATA,
+    history_inputs=None,
     reporting=_NO_REPORTS,
     resume=False,
     output_path=None,
@@ -465,8 +488,11 @@ def compute_SCR(
         "inner": positive_int(n_inner),
         "ac0": positive_int(n_AC0),
     }
-    p = load_parameters(parameters, stage="scr", dt=dt)
-    model = Model.load(trading_day, p, market_inputs)
+    history_inputs = as_history(history_inputs)
+    p = load_parameters(
+        parameters, stage="scr", dt=dt, base=projection_base(history_inputs)
+    )
+    model = Model.load(trading_day, p, market_inputs, history_inputs=history_inputs)
     options = {"method": AC_method, "seed": seed, "scheme": discretization_scheme}
     prefix = None
     context = nullcontext()

@@ -21,14 +21,18 @@ def _history():
         }
 
 
-def trading_days():
-    return tuple(_history())
+def trading_days(history_inputs=None):
+    if history_inputs is None:
+        return tuple(_history())
+    from .history import as_history
+
+    return as_history(history_inputs).days
 
 
-def parse_day(day):
+def parse_day(day, history=None):
     if isinstance(day, str):
         day = date.fromisoformat(day)
-    if day not in _history():
+    if day not in (_history() if history is None else history.days):
         raise ValueError(f"No historical portfolio for {day}")
     return day
 

@@ -74,6 +74,13 @@ with the PCA cutoff and equity fit both set to that date, the paired
 statistics were 0.179 for AC0 and -1.620 for AC1 at 8,192 paths each.
 Both runs also passed the pathwise diagnostics.
 
+## Daily history generation
+
+See the [full-period comparison](HISTORY_VALIDATION.md) for reproduction
+of the paper path, generated-history capital checks, source data and timings.
+The [history tests](../tests/test_history.py) run in the standard Python CI
+job. The complete historical study uses the original stock series separately.
+
 ## What is checked
 
 | Paper result | Evidence |

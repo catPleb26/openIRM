@@ -78,8 +78,8 @@ class Market:
     curve_date: str | None = None
 
     @classmethod
-    def load(cls, day, folder=DATA, source="Sim"):
-        day = parse_day(day)
+    def load(cls, day, folder=DATA, source="Sim", *, history=None):
+        day = parse_day(day, history)
         folder = Path(folder)
         rate_file, curve_file = source_files(source)
         rate_date, rates = calibration(folder / rate_file, day, RATE_FIELDS)

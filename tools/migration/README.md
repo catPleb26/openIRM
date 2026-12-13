@@ -35,3 +35,36 @@ python tools/migration/convert_data.py SOURCE
 This overwrites the generated files in `openirm/data/`. Supply
 `--dest PATH` to write a separate copy. The input checker always reads
 the data from the installed package.
+
+## Rebuild and compare daily histories
+
+The original stock series is an external input. Import the dated levels and
+run the full validation from the repository root with a new output directory.
+
+```sh
+python -m tools.migration.history_inputs SOURCE/matlab_src/irm/data results/inputs
+python -m tools.validate_history results/inputs/levels.csv results/full-study
+```
+
+This generates the MATLAB-compatible path and two independent histories.
+It compares the replay with all published daily portfolios and checks paired
+AC0 and AC1 estimates on three dates for each history. For a separate copy of
+the original research output, pass its time_series_balance_sheets.mat file
+to compare the seven aggregate accounts as well.
+
+```sh
+python -m tools.migration.compare_history results/full-study/replay --archive ARCHIVE/time_series_balance_sheets.mat
+```
+
+To audit the two packaged random inputs, run the following with h5py
+installed and the original research data directory containing same_rand_main.mat,
+dates.csv and the MSCI series. The optional reconstruction reads the
+published daily portfolio data. Check both numeric vectors against
+openirm/data before replacing any inputs.
+
+```sh
+python -m tools.migration.history_inputs RESEARCH/code/irm/data results/recovered --recover-draws
+```
+
+See [historical generation](../../docs/HISTORY.md) and the
+[reference comparison](../../docs/HISTORY_VALIDATION.md).

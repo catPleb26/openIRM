@@ -22,6 +22,7 @@ from .contracts import (
     synthetic,
 )
 from .experiment import BATCH_SIZE, Batch, scenario_stream
+from .history import as_history, projection_base, valuation_opening
 from .inputs import DATA, historical, parse_day
 from .market import Market, scenarios
 from .pca import YieldPCA
@@ -189,12 +190,17 @@ class Model:
     market: Market
     ratios: dict
     pca: YieldPCA | None = None
+    history_id: str | None = None
+    history_replay: bool = False
 
     @classmethod
-    def load(cls, trading_day, parameters=None, market_inputs=DATA):
-        day = parse_day(trading_day)
-        p = load_parameters(parameters)
-        market = Market.load(day, market_inputs, p.calib_source)
+    def load(
+        cls, trading_day, parameters=None, market_inputs=DATA, *, history_inputs=None
+    ):
+        history = as_history(history_inputs)
+        day = parse_day(trading_day, history)
+        p = load_parameters(parameters, base=projection_base(history))
+        market = Market.load(day, market_inputs, p.calib_source, history=history)
         pca = None
         if p.pca_sha256 is not None:
             pca = YieldPCA.from_json(
@@ -206,6 +212,23 @@ class Model:
             market = replace(market, drift=p.stock_drift)
         if p.stock_volatility is not None:
             market = replace(market, vola=p.stock_volatility)
+        if history is not None:
+            if p.portfolio_size is not None:
+                raise ValueError(
+                    "Cannot combine synthetic portfolio_size and history_inputs"
+                )
+            book, balance, ratios = valuation_opening(history, day, p, market)
+            return cls(
+                day,
+                p,
+                book,
+                balance,
+                market,
+                ratios,
+                pca,
+                history.identifier,
+                history.info["spec"]["replay"],
+            )
         if p.portfolio_size is None:
             accounts, baskets, ratios = historical(day)
             accounts[-1] *= 365 * p.dt
@@ -322,6 +345,8 @@ class Model:
                     )
                 row.update(zip(NAMES, risk))
                 row.update(projection_dt=p.dt, technical_reserve_1y=reserve)
+                if self.history_id:
+                    row["history_id"] = self.history_id
                 if settings:
                     row["model_parameters"] = encoded
                 if save_amounts:
@@ -354,6 +379,8 @@ class Model:
         p = self.parameters
         if p.q_target is not None:
             p = replace(p, target=p.q_target)
+        if row.get("history_id") != self.history_id:
+            raise ValueError("Different history than the P scenario")
         native = "technical_reserve_1y" in row
         if native:
             settings = json.loads(row.get("model_parameters", "{}"))
