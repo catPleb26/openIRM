@@ -8,20 +8,29 @@ from .api import (
     q_simulation,
     scr_from_samples,
 )
+from .calibration import calibrate
 from .config import Parameters
 from .contracts import Portfolio, synthetic
 from .diagnostics import Diagnostics, Estimate
 from .experiment import load_metadata
+from .fitting import (
+    CalibrationTargets,
+    fit_equity_volatility,
+    fit_risk_factors,
+    fit_targets,
+)
 from .inputs import trading_days
 from .market import Market
+from .pca import YieldPCA, fit_source_pca, fit_yield_pca
 from .reporting import TRACE_GROUPS, Analysis, Reporting, trace_fields
-from .risk import RiskParameters
+from .risk import RiskParameters, risk_quantiles
 from .simulation import Model, Valuation
 
 __all__ = [
     "TRACE_GROUPS",
     "AC0_simulation",
     "Analysis",
+    "CalibrationTargets",
     "Diagnostics",
     "Estimate",
     "Market",
@@ -31,11 +40,19 @@ __all__ = [
     "Reporting",
     "RiskParameters",
     "Valuation",
+    "YieldPCA",
+    "calibrate",
     "compute_SCR",
+    "fit_equity_volatility",
+    "fit_risk_factors",
+    "fit_source_pca",
+    "fit_targets",
+    "fit_yield_pca",
     "generateData_openIRM",
     "load_metadata",
     "p_simulation",
     "q_simulation",
+    "risk_quantiles",
     "scr_from_samples",
     "synthetic",
     "trace_fields",

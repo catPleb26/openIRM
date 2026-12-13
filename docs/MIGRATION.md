@@ -46,6 +46,22 @@ Philipp Mahler and Maximilian Diehl. Equation numbers refer to the
   parameters for 2018-07-13 include opposing levels of order 10¹⁷ for
   OIS_1. P stops on unrepresentable prices and leaves the fit unchanged.
 
+* The MATLAB credit and truncated mass lapse fitting scripts optimize
+  both the scale and rounded degrees of freedom against one simulated
+  quantile. The [target fit](CALIBRATION.md#tail-targets) fixes the degrees
+  of freedom at 13 and 11 by default and solves the conditional CDF on
+  both bounds of the sampler. Credit and mass lapse scales are about
+  0.059304 and 0.071498. The archived defaults remain 0.0587 and 0.0714.
+* The mortality research scripts include a shift equation in
+  `explicit_solution.m` that does not enforce the required arithmetic
+  mean. For a shifted lognormal with shift c, use
+  `mu = log(mean - c) - sigma**2 / 2` together with both quantiles.
+  The same constraint applies to PC1 with mean zero.
+* PCA uses centered yield levels on the original quarterly grid. Fix
+  each column's sign by its largest absolute loading before applying
+  asymmetric shocks. Specify the last training date for backtests to
+  avoid incorporating later observations.
+
 * In `exact_joint_interest_sampling.m`, the P drift is volatility times lambda.
   Equation 2 and the Euler and OUexact routines use lambda as the long-run level.
   Use mean reversion times lambda and integrate that same drift for the stock.

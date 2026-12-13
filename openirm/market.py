@@ -1,6 +1,5 @@
 """G2++ term structure and generalized Black-Scholes stock, equations 1–10."""
 
-import csv
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -8,11 +7,15 @@ import numpy as np
 from scipy.linalg import expm
 from scipy.special import roots_legendre
 
-from .inputs import DATA, calibration, parse_day
+from .inputs import DATA, calibration, numeric_rows, parse_day
 
 _NODES, _WEIGHTS = roots_legendre(96)
 
+RATE_FIELDS = ("alpha_x", "alpha_y", "beta_x", "beta_y", "rho_xy", "lambd_x", "lambd_y")
+NSS_FIELDS = ("beta0", "beta1", "beta2", "beta3", "tau1", "tau2")
+
 CALIBRATIONS = {
+    "Custom": ("rate_params.csv", "nss_params.csv"),
     "Sim": (
         "EIOPA_calibrations_simulation_functions.csv",
         "filtered_NSS_EIOPA_simulation_functions.csv",
@@ -27,6 +30,19 @@ CALIBRATIONS = {
         "filtered_NSS_OIS.csv",
     ),
 }
+
+
+def source_files(source):
+    if source not in CALIBRATIONS:
+        raise ValueError(f"Unknown calibration source {source}")
+    return CALIBRATIONS[source]
+
+
+def stock_parameters(folder):
+    rows = numeric_rows(Path(folder) / "stock_params.csv", ("drift", "vola"))
+    if len(rows) != 1 or rows[0][1] < 0:
+        raise ValueError("Expected one stock parameter row with nonnegative volatility")
+    return rows[0]
 
 
 def loading(a, t):
@@ -58,24 +74,24 @@ class Market:
     nss: tuple
     drift: float
     vola: float
+    rate_date: str | None = None
+    curve_date: str | None = None
 
     @classmethod
     def load(cls, day, folder=DATA, source="Sim"):
         day = parse_day(day)
         folder = Path(folder)
-        if source not in CALIBRATIONS:
-            raise ValueError(f"Unknown calibration source {source}")
-        rate_file, curve_file = CALIBRATIONS[source]
-        rates = calibration(folder / rate_file, day)
-        curve = calibration(folder / curve_file, day)
-        with (folder / "stock_params.csv").open(encoding="utf-8-sig") as f:
-            stock = next(csv.DictReader(f))
-        keys = ("beta0", "beta1", "beta2", "beta3", "tau1", "tau2")
+        rate_file, curve_file = source_files(source)
+        rate_date, rates = calibration(folder / rate_file, day, RATE_FIELDS)
+        curve_date, curve = calibration(folder / curve_file, day, NSS_FIELDS)
+        drift, vola = stock_parameters(folder)
         return cls(
-            **rates,
-            nss=tuple(curve[k] for k in keys),
-            drift=float(stock["drift"]),
-            vola=float(stock["vola"]),
+            **dict(zip(RATE_FIELDS, rates)),
+            nss=curve,
+            drift=drift,
+            vola=vola,
+            rate_date=rate_date,
+            curve_date=curve_date,
         )
 
     def __post_init__(self):

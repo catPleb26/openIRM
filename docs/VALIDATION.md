@@ -56,6 +56,24 @@ comparisons passed. The largest absolute paired statistic for the eight
 dates was 1.576. The Python and CLI examples from an isolated wheel
 installation produced matching experiment IDs and SCR values.
 
+## Risk fitting and yield PCA
+
+All 106 tests passed on CPython 3.14. The 19 new
+[calibration tests](../tests/test_calibration.py) cover tail matching,
+empirical recovery, equity return variance, custom sources, date selection,
+PCA reconstruction and calibrated P and Q file runs. The 1,877 OIS curves
+reproduce the bundled MATLAB loadings to within 2e-12 in absolute value.
+The first three components explain 99.954% of total sample variance.
+The [guide](CALIBRATION.md) produced byte-identical calibration files via
+the CLI and Python from an isolated wheel installation.
+
+All 16 standard capital comparisons, nine MATLAB stress cases and
+22 archived estimates passed again. The largest absolute paired statistic
+for the standard comparisons was 1.576. For a separate run on 2022-10-15
+with the PCA cutoff and equity fit both set to that date, the paired
+statistics were 0.179 for AC0 and -1.620 for AC1 at 8,192 paths each.
+Both runs also passed the pathwise diagnostics.
+
 ## What is checked
 
 | Paper result | Evidence |

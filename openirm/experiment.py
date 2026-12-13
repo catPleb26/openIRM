@@ -124,6 +124,8 @@ def specification(
         "opening_balance_sha256": _hash_arrays(vars(model.balance).values()),
         "tables_sha256": _hash_arrays(tables()),
     }
+    if p.pca_sha256 is not None:
+        inputs["market_files"]["pca.json"] = p.pca_sha256
     if p_file is not None:
         inputs["p_csv_sha256"] = _hash_file(p_file)
     if book is not None:
