@@ -175,12 +175,15 @@ In Python, pass `reporting=Reporting(...)` to `p_simulation`, `AC0_simulation`,
 - Standalone P and AC0 use the specified output stem. Q adds `_row0`,
   `_row1` and so on in P input order. SCR adds `_P`, `_AC0` or
   `_AC1_row0` and so on. Reports are replaced atomically per file, so a
-  failed run may leave completed rows. Use a fresh stem for each study.
+  failed run may leave completed rows. AC1 JSON includes the stable
+  `scenario_id` as well as the current row position. Keep these reports
+  for [recovery](REPRODUCIBILITY.md) and use a fresh stem for each study.
 - `--progress` sends JSON events to stderr and keeps stdout for results.
   `--log-file` appends the same events as JSON Lines. The callback receives
   dictionaries with stage, day, event, unit, completed count, total and
   elapsed seconds. Stages emit `start`, `progress` and `complete`, or
-  `error` on simulation failure. Events track computation, excluding final
+  `error` on simulation failure. Stages with committed work emit `resume`
+  with the recovered count in place of `start`. Events track computation, excluding final
   file writes. P and AC0 report batches of paths. File-based AC1 reports
   completed rows. Nested P and AC1 stages can overlap. Callbacks run in
   input order on the consuming thread.

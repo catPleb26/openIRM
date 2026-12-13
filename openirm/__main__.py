@@ -32,7 +32,7 @@ def main():
                 default="both",
                 choices=["both", "direct", "indirect"],
             )
-        if run in (q_simulation, compute_SCR):
+        if run in (p_simulation, q_simulation, compute_SCR):
             cmd.add_argument("--n-inner", type=int)
         if run == q_simulation:
             cmd.add_argument("--p-sim-results-file", required=True)
@@ -49,6 +49,11 @@ def main():
             "--output-path", default=None if run == compute_SCR else "results"
         )
         cmd.add_argument("--output-filename")
+        cmd.add_argument(
+            "--resume",
+            action="store_true",
+            help="Validate and resume the experiment named by --output-filename",
+        )
         cmd.add_argument("--n-workers", type=int, default=1)
         cmd.add_argument("--seed", type=int, default=42)
         cmd.add_argument(

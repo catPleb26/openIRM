@@ -104,7 +104,10 @@ Philipp Mahler and Maximilian Diehl. Equation numbers refer to the
   initial market curve used in the simulation. Use only actual draws when
   inner counts differ.
 * Use independent, date-keyed NumPy streams for business, P market, copula,
-  AC0 and each Q row. MATLAB random numbers are not reproduced. Business is
+  AC0 and each Q scenario. Python now retains the original zero-based
+  row number as `scenario_id` so filtering and sorting preserve the
+  conditional streams. Older inputs without IDs retain positional seeding.
+  MATLAB random numbers are not reproduced. Business is
   common to P paths on each date, as the first year's declaration is fixed.
   Recreate it for native Q and verify the reserve and the two bond ladders.
   The source uses precomputed quarterly snapshots even after a dt change.

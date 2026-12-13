@@ -35,6 +35,27 @@ The 16 date-based runs and nine stress cases passed again, as did the 22
 archived MATLAB comparisons. The largest absolute paired statistic in the
 date-based runs remained 1.576.
 
+## Checkpoint recovery and reproducibility
+
+All 87 tests passed on CPython 3.14. The 17 new
+[recovery tests](../tests/test_reproducibility.py) cover P and AC0 runs
+with unequal batches, conditional rows with different inner counts, all
+three Q publication policies, nested SCR, date batches and CLI recovery.
+They compare saved CSVs, diagnostic reports and NumPy archives byte for
+byte with uninterrupted runs. They also check scenario reordering, named
+IDs, older positional inputs, incompatible settings, changed market files
+and corrupt checkpoints or metadata.
+
+In a separate process test, a nested run exited abruptly after its first
+AC1 row. A new process resumed it with two workers. Both SCR values and
+the SHA-256 digests of all ten output files matched a fresh run. The
+[experiment manifest](REPRODUCIBILITY.md#experiment-records) records
+attempt times and worker counts, so the manifests themselves differ.
+All 16 date-based capital checks, nine legacy stress cases and 22 archived
+comparisons passed. The largest absolute paired statistic for the eight
+dates was 1.576. The Python and CLI examples from an isolated wheel
+installation produced matching experiment IDs and SCR values.
+
 ## What is checked
 
 | Paper result | Evidence |

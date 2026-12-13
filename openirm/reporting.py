@@ -128,13 +128,13 @@ class Reporting:
     def saves_files(self):
         return bool(self.trace or self.cohorts or self.diagnostics)
 
-    def track(self, results, stage, day, total, *, batches=False):
+    def track(self, results, stage, day, total, *, batches=False, initial=0):
         """Notify on the consuming thread in input order, including failures."""
         if self.progress is None:
             yield from results
             return
         started = perf_counter()
-        done = 0
+        done = initial
 
         def emit(event, **details):
             self.progress(
@@ -150,11 +150,11 @@ class Reporting:
                 }
             )
 
-        emit("start")
+        emit("resume" if initial else "start")
         try:
             for result in results:
                 yield result
-                done += len(result[0].prices.stock) if batches else 1
+                done += result.size if batches else 1
                 emit("progress")
         except Exception as exc:
             emit("error", error=str(exc))
@@ -212,8 +212,9 @@ class Analysis:
             for k, v in self._parts.items()
         }
 
-    def save(self, prefix, stage, day, dt, scheme, row=None):
+    def save(self, prefix, stage, day, dt, scheme, row=None, scenario_id=None):
         """Write each artifact atomically. Use a distinct prefix per conditional row."""
+        files = []
         root = Path(prefix).parent
         with tempfile.TemporaryDirectory(dir=root) as directory:
             if self.means:
@@ -225,6 +226,7 @@ class Analysis:
                 arrays.update(self.trace)
                 np.savez_compressed(temp, **arrays)
                 temp.replace(path)
+                files.append(path)
             if self.diagnostics:
                 path = Path(f"{prefix}_diagnostics.json")
                 temp = Path(directory) / path.name
@@ -232,6 +234,9 @@ class Analysis:
                     "day": str(day),
                     "stage": stage,
                     "row": row,
+                    "scenario_id": str(scenario_id)
+                    if scenario_id is not None
+                    else None,
                     "dt": dt,
                     "scheme": scheme,
                     **self.diagnostics.to_dict(),
@@ -240,3 +245,5 @@ class Analysis:
                     json.dumps(data, indent=2, allow_nan=False) + "\n", encoding="utf-8"
                 )
                 temp.replace(path)
+                files.append(path)
+        return files

@@ -21,6 +21,7 @@ from .contracts import (
     runoff_cohorts,
     synthetic,
 )
+from .experiment import BATCH_SIZE, Batch, scenario_stream
 from .inputs import DATA, historical, parse_day
 from .market import Market, scenarios
 from .risk import NAMES, sample_risks, stress_market
@@ -50,8 +51,30 @@ def ordered_map(fn, items, workers):
 
 def batches(n):
     # Fixed stream partition independent of scheduling.
-    for j in range(0, positive_int(n), 2048):
-        yield j // 2048, min(2048, n - j)
+    n = positive_int(n)
+    for j in range(0, n, BATCH_SIZE):
+        yield j // BATCH_SIZE, min(BATCH_SIZE, n - j)
+
+
+def _project_batches(simulate, n, workers, stage, day, analysis, checkpoint):
+    specs = batches(n)
+    done = offset = 0
+    if checkpoint is not None:
+        for batch in checkpoint.restore(stage):
+            if next(specs, None) != (offset, batch.size):
+                raise ValueError(f"Invalid {stage} checkpoint batch size")
+            yield batch
+            offset += 1
+            done += batch.size
+    results = ordered_map(simulate, specs, workers)
+    if analysis is not None:
+        results = analysis.reporting.track(
+            results, stage, day, n, batches=True, initial=done
+        )
+    for idx, batch in enumerate(results, offset):
+        if checkpoint is not None:
+            checkpoint.commit(stage, idx, batch)
+        yield batch
 
 
 @dataclass(frozen=True)
@@ -66,6 +89,7 @@ class Valuation:
     initial: tuple = (0.0, 0.0, 100.0)
     initial_contribution: float = 0.0
     decrements: tuple = (1.0, 1.0, None)
+    scenario_id: str | int = 0
 
     def run(
         self,
@@ -75,7 +99,7 @@ class Valuation:
         scheme="exact",
         method="both",
         trace=False,
-        row=0,
+        row=None,
         batch=0,
         diagnostics=False,
         mean_only=False,
@@ -83,6 +107,8 @@ class Valuation:
     ):
         """One Q batch. Set trace=True for the per-period audit arrays."""
         p = self.parameters
+        if row is None:
+            row = scenario_stream(self.scenario_id)
         rng = np.random.default_rng(
             [seed, self.day.toordinal(), 2 + self.start, row, batch]
         )
@@ -115,7 +141,9 @@ class Valuation:
             cohort_history=history,
         )
 
-    def sample(self, n, *, workers=1, method="both", analysis=None, **kwargs):
+    def sample(
+        self, n, *, workers=1, method="both", analysis=None, _checkpoint=None, **kwargs
+    ):
         """Return capital samples and optionally populate an Analysis collector."""
         if analysis is not None:
             analysis.start()
@@ -123,24 +151,32 @@ class Valuation:
 
         def simulate(spec):
             batch, size = spec
-            return self.run(size, method=method, batch=batch, **kwargs), size
-
-        results = ordered_map(simulate, batches(n), workers)
-        if analysis is not None:
-            results = analysis.reporting.track(
-                results, "AC1" if self.start else "AC0", self.day, n, batches=True
+            result = self.run(size, method=method, batch=batch, **kwargs)
+            values = {
+                k: getattr(result, k)
+                for k in ("direct", "indirect")
+                if getattr(result, k) is not None
+            }
+            return Batch(
+                size, samples=values, trace=result.trace, diagnostics=result.diagnostics
             )
-        direct, indirect = [], []
-        for result, size in results:
+
+        results = _project_batches(
+            simulate,
+            n,
+            workers,
+            "AC1" if self.start else "AC0",
+            self.day,
+            analysis,
+            _checkpoint,
+        )
+        samples = {}
+        for result in results:
             if analysis is not None:
-                analysis.add(result, size)
-            direct.append(result.direct)
-            indirect.append(result.indirect)
-        return {
-            key: np.concatenate(values)
-            for key, values in (("direct", direct), ("indirect", indirect))
-            if values[0] is not None
-        }
+                analysis.add(result, result.size)
+            for name, values in result.samples.items():
+                samples.setdefault(name, []).append(values)
+        return {key: np.concatenate(values) for key, values in samples.items()}
 
 
 @dataclass(frozen=True)
@@ -203,7 +239,9 @@ class Model:
             cohorts=cohorts,
         )
 
-    def outer(self, n, *, seed=42, scheme="exact", workers=1, analysis=None):
+    def outer(
+        self, n, *, seed=42, scheme="exact", workers=1, analysis=None, _checkpoint=None
+    ):
         """Yield one CSV-compatible row per P path, including the eight shocks."""
         p = self.parameters
         options = {}
@@ -234,19 +272,18 @@ class Model:
                 self.market.vola,
                 p.risks,
             )
-            return result, risks
+            rows = list(format_rows(result, risks, batch * BATCH_SIZE))
+            return Batch(
+                size, rows=rows, trace=result.trace, diagnostics=result.diagnostics
+            )
 
         reserve = book.reserve
         settings = p.settings(changed_only=True)
         encoded = json.dumps(settings, separators=(",", ":"))
         # Ratios alone cannot represent negative equity or an empty book.
         save_amounts = not p.contributions or reserve == 0
-        results = ordered_map(simulate, batches(n), workers)
-        if analysis is not None:
-            results = analysis.reporting.track(results, "P", self.day, n, batches=True)
-        for result, risks in results:
-            if analysis is not None:
-                analysis.add(result, len(risks))
+
+        def format_rows(result, risks, offset):
             end, b = result.prices, result.closing
             loans = b.bridge + (b.issued * end.bonds[:, :-1]).sum(axis=1)
             assets = b.stock + b.cash + (b.bonds * end.bonds[:, :-1]).sum(axis=1)
@@ -254,6 +291,7 @@ class Model:
                 total = reserve + b.free[j]
                 row = {
                     "calib_date": self.day.isoformat(),
+                    "scenario_id": offset + j,
                     "initial_x": end.x[j],
                     "initial_y": end.y[j],
                     "initial_s": end.stock[j],
@@ -282,6 +320,13 @@ class Model:
                         assets_1y=assets[j], free_1y=b.free[j], equity_1y=b.equity[j]
                     )
                 yield row
+
+        for batch in _project_batches(
+            simulate, n, workers, "P", self.day, analysis, _checkpoint
+        ):
+            if analysis is not None:
+                analysis.add(batch, batch.size)
+            yield from batch.rows
 
     def legacy_book(self, source):
         """Read the fixed year-one cohort snapshot belonging to a MATLAB P file."""
@@ -388,4 +433,5 @@ class Model:
             initial,
             cost,
             tuple(risks[5:]),
+            row.get("scenario_id", 0),
         )

@@ -11,6 +11,7 @@ from .api import (
 from .config import Parameters
 from .contracts import Portfolio, synthetic
 from .diagnostics import Diagnostics, Estimate
+from .experiment import load_metadata
 from .inputs import trading_days
 from .market import Market
 from .reporting import TRACE_GROUPS, Analysis, Reporting, trace_fields
@@ -32,6 +33,7 @@ __all__ = [
     "Valuation",
     "compute_SCR",
     "generateData_openIRM",
+    "load_metadata",
     "p_simulation",
     "q_simulation",
     "scr_from_samples",
