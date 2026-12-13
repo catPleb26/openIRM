@@ -13,10 +13,11 @@ Philipp Mahler and Maximilian Diehl. Equation numbers refer to the
   and both original daily maturity baskets. No rounding is applied. The life
   table, first three PCA loadings, stock parameters, EIOPA calibrations and
   balance sheet history come from the same distribution.
-* Run `python tools/convert_data.py SOURCE` to rebuild from the directory
-  containing `matlab_src` and `market_inputs`. After installing the package
-  in editable mode, `python tools/check_data.py SOURCE` compares each array
-  with the originals and checks the opening bond valuation.
+* From the repository root, run `python tools/migration/convert_data.py SOURCE`
+  to rebuild from the directory containing `matlab_src` and `market_inputs`.
+  After an editable install, `python tools/migration/check_data.py SOURCE`
+  compares each array with the originals and checks the opening bond valuation.
+  See the [migration tools](../tools/migration/README.md) for all commands.
 
 ## Market and risk factors
 
@@ -90,7 +91,7 @@ Philipp Mahler and Maximilian Diehl. Equation numbers refer to the
   pre-stress prices before applying the shocks. Use uniform face amounts
   only when no weights are available.
 * The PC2 stress fixture in `q_inputs_varying_rf` has a leading n_sim
-  header without a corresponding value. The validation tool removes only
+  header without a corresponding value. The [stress checker](../tools/migration/validate_stresses.py) removes only
   that extra header in memory. The general CSV reader rejects malformed rows.
   The original stress test comments out its assertion. The Python check
   fails if a paired difference exceeds four estimated standard errors.

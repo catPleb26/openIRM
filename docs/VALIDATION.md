@@ -66,16 +66,15 @@ calibration or quantify the uncertainty of a production SCR estimate.
 
 ## Reproduce
 
-Run the following after an editable install. Replace `SOURCE` with the
-MATLAB distribution root containing `matlab_src` and `examples`.
+After an editable install, run the tests and the 16 date-based comparisons
+from the repository root. Both use only the bundled inputs.
 
 ```sh
 python -m pytest -q
-python tools/check_data.py SOURCE
-python tools/validate_capital.py --legacy-source SOURCE
-python tools/compare_matlab.py SOURCE
+python tools/validate_capital.py
 ```
 
-Omit `--legacy-source SOURCE` for the 16 date-based comparisons alone.
+For the nine stress cases, input checks and archived output comparisons,
+follow the [migration tools guide](../tools/migration/README.md).
 A warning about reweighting inconsistent legacy ladders is expected for
 the hand-edited stress inputs. See [migration notes](MIGRATION.md).

@@ -44,7 +44,11 @@ The direct method values opening assets less discounted policyholder and bank
 cash flows. The indirect method values terminal free reserve and equity less
 discounted shareholder contributions. Under Theorem 5.8 these agree **in
 conditional expectation**. Individual paths can differ substantially. See
-[validation results](VALIDATION.md) and the [correction log](MIGRATION.md).
+[validation results](docs/VALIDATION.md) and the [correction log](docs/MIGRATION.md).
+
+Run `python tools/validate_capital.py` for the 16 date-based checks using
+only the bundled inputs. The [migration tools](tools/migration/README.md)
+cover conversion, archived MATLAB comparisons and nine additional stress cases.
 
 ## Nested simulation
 
