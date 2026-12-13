@@ -69,6 +69,23 @@ class Market:
     def yield_rate(self, t):
         return nss_basis(t, *self.nss[4:]) @ self.nss[:4] / 100
 
+    def expectations(self, t, measure="Q"):
+        """Return E[r(t)] and E[log(S(t)/S(0))] for zero initial OU factors."""
+        if measure not in ("P", "Q"):
+            raise ValueError("Expected P or Q")
+        t = np.asarray(t, dtype=float)
+        rate = self.shift(t)
+        log_return = self.integrated_shift(t) - 0.5 * self.vola**2 * t
+        if measure == "P":
+            log_return += self.drift * t
+            for speed, level in (
+                (self.alpha_x, self.lambd_x),
+                (self.alpha_y, self.lambd_y),
+            ):
+                rate += level * speed * loading(speed, t)
+                log_return += level * (t - loading(speed, t))
+        return rate, log_return
+
     def shift(self, t):
         b0, b1, b2, b3, t1, t2 = self.nss
         u, v = np.asarray(t) / t1, np.asarray(t) / t2

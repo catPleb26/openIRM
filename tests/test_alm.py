@@ -128,3 +128,43 @@ def test_outer_and_stressed_runoff():
     assert np.all(result.trace["reserve"][-1] == 0)
     with pytest.raises(ValueError, match="maturities"):
         runoff(book, 2020, p, 1)
+
+
+def test_bank_value_and_discounted_trading_gains():
+    """Remark 5.3 and Corollary 5.7 on a book with rolling debt."""
+    p = Parameters(dt=0.5, target=0.10)
+    m = Market.load("2022-10-15")
+    book = Portfolio(*(np.array([x], float) for x in [0, 55, 56, 1, 100, 0, 1]))
+    prices = m.bond(0, np.arange(1, p.term) * p.dt)
+    debt = np.full(p.term - 1, 20 / prices.sum())
+    held = np.zeros_like(debt)
+    held[-1] = 125 / prices[-1]
+    bs = Balance(10, 0, held, debt, 5, 5, 5)
+    flows = runoff(book, 2022, p, 4)
+    n = 16384
+    result = project(
+        bs,
+        book,
+        flows,
+        scenarios(m, np.random.default_rng(108), n, len(flows), p.dt, p.term),
+        p,
+        trace=True,
+    )
+    t = result.trace
+    check_identities(t, book, bs, p)
+    check_capital(result, book)
+    discount = t["discount"]
+    before = np.vstack([np.ones(n), discount[:-1]])
+    bank = (
+        bs.bridge
+        + (discount * t["repayment"] - before * t["new_loan"]).sum(axis=0)
+        + discount[-1] * (t["loans"][-1] - t["bridge"][-1])
+    )
+    assert t["new_loan"].max() > 50
+    assert abs(bank.mean() - bs.liabilities(prices)) < 4 * bank.std() / np.sqrt(n)
+    policy = (discount * t["benefits"] - before * t["premium"]).sum(axis=0)
+    np.testing.assert_allclose(
+        result.direct, bs.assets(prices) - bank - policy, atol=1e-10
+    )
+    gains = discount * (t["invested"] + t["market_gain"]) - before * t["invested"]
+    assert np.all(np.abs(gains.mean(axis=1)) < 5 * gains.std(axis=1) / np.sqrt(n))

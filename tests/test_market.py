@@ -88,3 +88,25 @@ def test_copula_and_stress():
     np.testing.assert_allclose(np.corrcoef(risks.T), CORRELATION, atol=0.055)
     assert stress_market(m, [0, 0, 0, 0, 1, 1, 1, 1]) == m
     assert stress_market(m, risks[0]).nss != m.nss
+
+
+@pytest.mark.parametrize("measure", ["P", "Q"])
+def test_market_expectations(measure):
+    m = Market.load("2022-10-15")
+    _, end = scenarios(m, np.random.default_rng(128), 20000, 1, 1.0, 2, measure=measure)
+    rate, log_return = m.expectations(1.0, measure)
+    for deviation in (end.rate - rate, np.log(end.stock / 100) - log_return):
+        assert abs(deviation.mean()) < 4 * deviation.std() / np.sqrt(deviation.size)
+
+
+def test_vasicek_pricing():
+    from openirm.vasicek import Vasicek
+
+    m = Vasicek()
+    start, end = m.scenarios(np.random.default_rng(78), 30000, 1, 0.25, 3)
+    for deviation in (
+        end.discount * end.stock - start.stock,
+        end.discount * end.bonds[:, 1] - start.bonds[:, 2],
+        end.discount - start.bonds[:, 0],
+    ):
+        assert abs(deviation.mean()) < 4 * deviation.std() / np.sqrt(deviation.size)

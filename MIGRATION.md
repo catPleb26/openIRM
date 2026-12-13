@@ -94,3 +94,19 @@ Philipp Mahler and Maximilian Diehl. Equation numbers refer to the
   that extra header in memory. The general CSV reader rejects malformed rows.
   The original stress test comments out its assertion. The Python check
   fails if a paired difference exceeds four estimated standard errors.
+
+## Other MATLAB entry points
+
+* `generateData_openIRM` retains ordered date batches and writes the inner
+  count into each P file. Blank lines and lines beginning with % are skipped.
+* `twofhw_shortrate_stock_expectation.m` describes an expected log return but
+  omits the Ito term. `Market.expectations` returns the expected short rate
+  and cumulative log return including minus half the stock variance times
+  elapsed time. It integrates the expected OU factors analytically.
+* The optional research Vasicek branch previously ignored the measure when
+  simulating rates and equity. Use the same risk-adjusted intercept as the
+  bond formula under Q, and risk-neutral carry for equity. Use the physical
+  intercept and absolute stock drift under P.
+* In the presence of debt, gamma and psi use different denominators. Capping
+  gamma by psi can change a valid balance. Cap the free reserve at available
+  own funds instead.

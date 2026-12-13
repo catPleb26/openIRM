@@ -208,6 +208,48 @@ def scr_from_samples(ac0, ac1, discount):
     return float(np.quantile(losses, 0.995, method="inverted_cdf"))
 
 
+def generateData_openIRM(
+    results_path,
+    dates_file,
+    n_workers,
+    n_outer,
+    n_inner,
+    discretization_scheme="exact",
+    *,
+    seed=42,
+    dt=0.25,
+    market_inputs=DATA,
+):
+    """Run P and both Q methods for each non-comment date in the input file."""
+    root = Path(results_path)
+    lines = Path(dates_file).read_text(encoding="utf-8-sig").splitlines()
+    days = [
+        parse_day(s.strip())
+        for s in lines
+        if s.strip() and not s.lstrip().startswith("%")
+    ]
+    positive_int(n_inner)
+    options = {
+        "n_workers": n_workers,
+        "seed": seed,
+        "dt": dt,
+        "market_inputs": market_inputs,
+        "discretization_scheme": discretization_scheme,
+    }
+    files = []
+    for day in days:
+        path = p_simulation(day, n_outer, output_path=root / "p_sim", **options)
+        with _atomic_csv(path) as writer, path.open(newline="") as f:
+            reader = csv.reader(f)
+            writer.writerow([*next(reader), "n_sim"])
+            for row in reader:
+                writer.writerow([*row, n_inner])
+
+        outputs = q_simulation("both", path, output_path=root / "q_sim", **options)
+        files.append((path, *outputs))
+    return files
+
+
 def compute_SCR(
     trading_day,
     n_outer,

@@ -3,6 +3,7 @@
 from .api import (
     AC0_simulation,
     compute_SCR,
+    generateData_openIRM,
     p_simulation,
     q_simulation,
     scr_from_samples,
@@ -20,6 +21,7 @@ __all__ = [
     "Portfolio",
     "Valuation",
     "compute_SCR",
+    "generateData_openIRM",
     "p_simulation",
     "q_simulation",
     "scr_from_samples",

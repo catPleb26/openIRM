@@ -142,3 +142,15 @@ def test_theorem_5_8(at_one):
     diff = data["direct"] - data["indirect"]
     se = diff.std(ddof=1) / np.sqrt(diff.size)
     assert se > 0 and abs(diff.mean()) < 4 * se
+
+
+def test_batch_dates(tmp_path):
+    from openirm import generateData_openIRM
+
+    path = tmp_path / "days.txt"
+    path.write_text("% sample\n\n2022-10-15\n2023-12-29\n")
+    files = generateData_openIRM(tmp_path, path, 1, 1, 2, "OUexact")
+    assert len(files) == 2
+    for p, d, i in files:
+        assert read(p)[0]["n_sim"] == "2"
+        assert samples(d, 2).shape == samples(i, 2).shape == (1, 2)

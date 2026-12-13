@@ -37,18 +37,22 @@ def allocation(free, equity, gain, p):
 def opening(book, ratios, baskets, prices, p):
     """Reconstruct opening amounts from the historical reserve and buffer ratios."""
     psi = ratios["zeta_psi"] * p.psi
-    gamma = min(ratios["zeta_gamma"] * p.gamma, psi)
+    gamma = ratios["zeta_gamma"] * p.gamma
     stock, cash = ratios["piinitial"], ratios["cashinitial"]
     loan, bridge = ratios["L_initial"], ratios["L_prior_initial"]
     if (
-        not 0 <= gamma <= psi < 1
+        not 0 <= gamma < 1
+        or not 0 <= psi < 1
+        or not np.isfinite(list(ratios.values())).all()
         or min(stock, cash) < 0
         or stock + cash > 1
         or not 0 <= bridge <= loan
     ):
         raise ValueError("Invalid balance sheet ratios or debt")
     assets = (book.reserve + loan) / (1 - psi)
-    free = book.reserve * gamma / (1 - gamma)
+    # Gamma excludes debt from its denominator, psi includes it. Only cap
+    # the free reserve if the resulting shareholder equity would be negative.
+    free = min(book.reserve * gamma / (1 - gamma), assets * psi)
     equity = assets * psi - free
 
     # Original daily baskets run from long to short maturity.
