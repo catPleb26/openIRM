@@ -170,10 +170,14 @@ def test_history_p_q_and_batch(tmp_path):
     assert spec["parameters"]["guarantee"] == 0.015
     dates = tmp_path / "dates"
     dates.write_text(day + "\n2024-01-31\n")
-    assert (
-        len(generateData_openIRM(tmp_path / "batch", dates, 1, 1, 4, history_inputs=b))
-        == 2
+    serial = generateData_openIRM(tmp_path / "batch", dates, 1, 1, 4, history_inputs=b)
+    assert len(serial) == 2
+    parallel = generateData_openIRM(
+        tmp_path / "parallel", dates, 2, 1, 4, backend="process", history_inputs=b
     )
+    for left, right in zip(serial, parallel, strict=True):
+        for expected, actual in zip(left, right, strict=True):
+            assert expected.read_bytes() == actual.read_bytes()
     options = {
         "history_inputs": a,
         "output_path": tmp_path,
