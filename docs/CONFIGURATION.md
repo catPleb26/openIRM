@@ -123,6 +123,12 @@ requested date. A custom directory needs the selected
 [rate and curve files](../openirm/market.py) plus `stock_params.csv`.
 `stock_drift` and `stock_volatility` override the latter's annual values.
 
+Use `calib_source=Custom` with `rate_params.csv`, `nss_params.csv` and
+`stock_params.csv` for external fits. A nonempty `pca_sha256` selects
+`pca.json` in the same market directory and verifies its contents.
+The [calibration guide](CALIBRATION.md) covers the input schemas,
+time windows and the command to generate an entire configuration.
+
 Some original OIS fits have extreme physical drifts. For example, both
 2018-07-13 fits produce prices outside floating-point range. P raises an
 error for such prices. Check the fit before using a research source.

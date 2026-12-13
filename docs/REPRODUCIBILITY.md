@@ -135,7 +135,7 @@ simulation file. The manifest contains the following fields.
 | `experiment_id` | SHA-256 of the canonical specification, stable across workers and output locations |
 | `run_id` | Unique execution identifier retained across recovery attempts |
 | `specification` | Stage, valuation date, seed, counts, methods, scheme, resolved parameters, reporting options and stream conventions |
-| `specification.inputs` | Effective market, hashes of calibration files, opening book, opening balance and tables. AC1 also records the input CSV and year-one book hashes |
+| `specification.inputs` | Effective market and selected rate and curve dates, hashes of calibration files (including [custom PCA](CALIBRATION.md) when configured), opening book, opening balance and tables. AC1 also records the input CSV and year-one book hashes |
 | `specification.software` | Python, NumPy, SciPy, openIRM version, source hash, operating system and machine architecture |
 | `attempts` | UTC start time, worker count, resume flag, Git commit when available and Q publication settings |
 | `units` | Counts of committed batches or rows when the attempt ended |

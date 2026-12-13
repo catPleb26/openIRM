@@ -117,6 +117,18 @@ The CLI accepts `--config study.csv`. To keep the intermediate P, AC0
 and AC1 files from `compute_SCR`, supply `output_path` or `--output-path`.
 The default SCR run writes no files.
 
+### Risk calibration and PCA
+
+The [calibration guide](docs/CALIBRATION.md) shows how to fit the eight
+shocks from tail targets or joint observations, estimate equity volatility
+and rebuild yield PCA from published or custom curves. Existing simulations
+keep their original settings. To create and use a separate fit, run
+
+```sh
+python -m openirm calibrate --end 2022-10-15 --output-path results/calibrated
+python -m openirm scr --trading-day 2022-10-15 --n-outer 3 --n-inner 8 --n-ac0 32 --config results/calibrated/parameters.csv --market-inputs results/calibrated
+```
+
 ### CSV and restart behavior
 
 File-based runs automatically checkpoint P and AC0 batches and each
@@ -216,7 +228,8 @@ The lower-level modules expose synthetic cohorts, the optional Vasicek
 research model and individual projection operations. MATLAB project files,
 runtime installers, archived experiments, plotting notebooks and previously
 generated result sets are outside the Python runtime. The Python package uses
-the published calibrations and does not recalibrate caps from raw quotes.
+precalibrated interest rate parameters. Fitting caps from raw quotes is
+outside the current scope.
 
 ## Attribution
 
