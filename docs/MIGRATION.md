@@ -19,6 +19,47 @@ Philipp Mahler and Maximilian Diehl. Equation numbers refer to the
   compares each array with the originals and checks the opening bond valuation.
   See the [migration tools](../tools/migration/README.md) for all commands.
 
+## Generating historical opening states
+
+The historical MATLAB workflow was located in the separate
+`openirm-bias-error-analysis` checkout under `code/historic_time_series`.
+The original distribution contains its output. [History generation](HISTORY.md)
+offers independent research runs and a compatibility replay.
+
+* The MATLAB program overrides the CSV step with 1/365. The archived tenor
+  is 1,095 days. Premium bounds are quarterly and scaled by 4/365.
+* The historical asset model starts each observation at zero factors.
+  This makes bond prices depend only on the current zero curve. The rate
+  parameter lookup issue for descending OIS tables has no impact here.
+  Python uses the maximum eligible curve date and rejects a missing
+  initial curve. It never silently swallows market input exceptions.
+* MATLAB labels the position after the move from k to k+1 with date k.
+  Replay preserves this to compare all 2,676 published openings. Research
+  histories store the initial opening and every close on its observation
+  date, avoiding the use of future prices in the opening.
+* MATLAB fixes the mortality reference year to 2022, leaves newly formed
+  representatives at entry age on their first close and indexes their
+  mortality one step ahead. Research runs use the starting year, beginning
+  ages for mortality and end-of-day ages at the close. Both modes use
+  rounded grouping keys and separately retain real ages. Replay pairs
+  matching cohort masks in table order, as in MATLAB. Research runs pair
+  entrants with their actual keys.
+* The launcher selects 2016, then Load_SEED restores a saved Twister state
+  marked seed 0. The file contains 624 state words and a position. For
+  replay, the first 3,000,000 uniforms generate the initial population.
+  Matching the changes in total premium by cohort locates the first new
+  business draw after another 72,149 uniforms. The first day has 101
+  entrants. Subsequent arrival counts are recovered from rounded changes
+  in surviving representative counts matched by real exit age. This is a
+  reconstruction specific to the published run. It is checked against
+  every daily portfolio, rather than assumed valid for arbitrary inputs.
+  Independent studies sample their own arrival counts and policies.
+* Generation uses the shared ALM projection and passes in the rate set
+  at the beginning of each 365-step period. Recomputing it every day would
+  change accounts and surplus. The history-specific arrival convention
+  rounds a scaled Poisson draw. The prospective simulation continues
+  to sample with its existing scaled intensity.
+
 ## Configurable projections
 
 * MATLAB's `reallocation_of_assets.m` subtracts protected stock from

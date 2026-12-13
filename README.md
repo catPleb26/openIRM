@@ -117,6 +117,20 @@ The CLI accepts `--config study.csv`. To keep the intermediate P, AC0
 and AC1 files from `compute_SCR`, supply `output_path` or `--output-path`.
 The default SCR run writes no files.
 
+### Generate alternative histories
+
+[Historical generation](docs/HISTORY.md) builds daily portfolios and balance
+sheets from a stock index, yield curves and editable insurer assumptions.
+The default simulations still use the published openings. Run the
+[guarantee study](examples/guarantee_study.py) to compare a prospective
+change with a change applied throughout the insurer's history.
+
+```sh
+python examples/guarantee_study.py results/study
+python -m openirm history validate --history-inputs results/study/high
+python -m openirm scr --trading-day 2022-10-15 --history-inputs results/study/high --n-outer 3 --n-inner 8 --n-ac0 32
+```
+
 ### Risk calibration and PCA
 
 The [calibration guide](docs/CALIBRATION.md) shows how to fit the eight

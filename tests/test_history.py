@@ -236,3 +236,84 @@ def test_bad_market(tmp_path, data):
     path.write_text("Date,stock\n" + data)
     with pytest.raises(ValueError):
         generate_history(config(), observations=path, output_path=tmp_path / "bad")
+
+
+def test_daily_arrival_distribution():
+    from openirm.history import _business
+
+    # Conditional Poisson sampling followed by rounding perturbs each mean
+    # by at most half a life. Compare with the uniform mixture's standard error.
+    configs = [HistoryConfig(seed=i) for i in range(32)]
+    draws = np.array([_business(c, k) for c in configs for k in range(1, 151)])
+    low, high = 3000, 13200
+    mean = (low + high) / 2
+    se = np.sqrt((mean + (high - low) ** 2 / 12) / len(draws)) * 4 / 365
+    assert abs(draws.mean() - mean * 4 / 365) < 0.5 + 4 * se
+    assert draws.min() < 45 and draws.max() > 130
+
+
+def test_new_business_preserves_totals():
+    from openirm.history import Population, _join
+
+    def group(sexes, counts, premiums, accounts):
+        book = Portfolio(
+            np.asarray(sexes),
+            np.array([40.0, 40.0]),
+            np.array([65.0, 65.0]),
+            np.asarray(counts),
+            np.asarray(accounts),
+            np.zeros(2),
+            np.asarray(premiums),
+        )
+        keys = np.array([[s, 40, 65] for s in sexes])
+        return Population(
+            book, keys, np.full(2, 1980), np.full(2, 9125), np.zeros(2, bool)
+        )
+
+    old = group([1, 0], [10.0, 20.0], [3.0, 5.0], [40.0, 60.0])
+    new = group([0, 1], [4.0, 5.0], [1.0, 2.0], [0.0, 0.0])
+    merged = _join(old, new, False).book
+    np.testing.assert_array_equal(merged.count, [15, 24])
+    assert merged.reserve == pytest.approx(old.book.reserve)
+    np.testing.assert_allclose(merged.count * merged.premium, [40.0, 104.0])
+
+
+def test_damaged_checkpoint_and_config(tmp_path):
+    path = levels(tmp_path)
+    root = tmp_path / "interrupted"
+
+    def stop(day):
+        raise RuntimeError
+
+    with pytest.raises(RuntimeError):
+        generate_history(config(), observations=path, output_path=root, progress=stop)
+    (root / "2024-01.npz").write_bytes(b"corrupt")
+    with pytest.raises(ValueError, match="Corrupt"):
+        generate_history(config(), observations=path, output_path=root, resume=True)
+    with pytest.raises(ValueError, match="conflict"):
+        generate_history(
+            config(new_business=False),
+            observations=path,
+            output_path=root,
+            arrivals=[1] * 5,
+        )
+
+
+def test_alternate_curve_and_common_draws(tmp_path):
+    (tmp_path / "nss_params.csv").write_text(
+        "Date,beta0,beta1,beta2,beta3,tau1,tau2\n2024-01-30,4,0,0,0,1,1\n2024-01-28,2,0,0,0,1,1\n"
+    )
+    path = levels(tmp_path)
+    data = []
+    for i, rate in enumerate((0.0, 0.015)):
+        h = generate_history(
+            config(calib_source="Custom", guarantee=rate),
+            market_inputs=tmp_path,
+            observations=path,
+            output_path=tmp_path / str(i),
+        )
+        assert h.snapshot(h.days[0])[2][364] == pytest.approx(np.exp(-0.02))
+        assert h.snapshot(h.days[1])[2][364] == pytest.approx(np.exp(-0.04))
+        data.append(h.snapshot(h.days[-1])[0])
+    np.testing.assert_array_equal(data[0].count, data[1].count)
+    assert data[0].reserve < data[1].reserve

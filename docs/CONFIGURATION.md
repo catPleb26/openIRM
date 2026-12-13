@@ -113,6 +113,14 @@ Opening overrides are `piinitial`, `cashinitial` (asset fractions),
 the P stock target, no cash or debt, unit multipliers and equal bond face
 amounts by maturity. The opening free reserve is capped by own funds.
 
+## Alternative opening histories
+
+Use [historical generation](HISTORY.md) to change the past development of
+the insurer. Pass the resulting directory as `history_inputs` or
+`--history-inputs` and omit prospective `portfolio_size`. The latter
+requests a new synthetic portfolio. Generation has its own daily settings.
+Prospective parameters inherit the guarantee unless explicitly supplied.
+
 ## Markets and shocks
 
 `calib_source` selects published inputs. `Sim` uses the top-level MATLAB

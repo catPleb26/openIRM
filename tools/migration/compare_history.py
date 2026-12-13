@@ -8,7 +8,15 @@ from openirm.history import History
 from openirm.inputs import historical, trading_days
 
 
-def compare(history):
+def compare(history, archive=None):
+    if archive:
+        from scipy.io import loadmat
+
+        amounts = loadmat(
+            archive,
+            variable_names=["C", "C_cash", "C_stock", "Q", "F", "A", "B"],
+            squeeze_me=True,
+        )
     if history.days != trading_days():
         raise ValueError("Expected the entire benchmark period")
     maxima = {}
@@ -29,7 +37,7 @@ def compare(history):
         ):
             first = (day, field, float(np.max(error)))
 
-    for day in history.days:
+    for index, day in enumerate(history.days, 1):
         book, b, prices, _row = history.snapshot(day)
         accounts, baskets, ratios = historical(day)
         for (field, values), expected in zip(vars(book).items(), accounts, strict=True):
@@ -38,6 +46,17 @@ def compare(history):
         check("held", (b.bonds * prices)[::-1], baskets[0], 0.01)
         check("issued", (b.issued * prices)[::-1], baskets[1], 0.01)
         assets = b.assets(prices)
+        if archive:
+            for field, value in (
+                ("C", assets),
+                ("C_cash", b.cash),
+                ("C_stock", b.stock),
+                ("Q", b.equity),
+                ("F", b.free),
+                ("A", book.count @ book.guaranteed),
+                ("B", book.count @ book.bonus),
+            ):
+                check(field, value, amounts[field][index], 0.01)
         for key, value in (
             ("piinitial", b.stock / assets),
             ("cashinitial", b.cash / assets),
@@ -57,4 +76,6 @@ def compare(history):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder")
-    compare(History(parser.parse_args().folder))
+    parser.add_argument("--archive", help="Optional time_series_balance_sheets.mat")
+    args = parser.parse_args()
+    compare(History(args.folder), args.archive)

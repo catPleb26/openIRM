@@ -5,6 +5,14 @@ checkpoint until the final files are published. Use a distinct output stem
 for each experiment. Keep the input files, checkpoint, metadata and any
 reports together with their original names. SQLite is included with Python.
 
+## Generated histories
+
+A generated [history](HISTORY.md) has its own month-end checkpoints.
+P rows include `history_id`. The experiment records the selected digest
+and date convention under `specification.inputs.history`. Use the same
+history directory for Q and when resuming the experiment. A replacement
+history for the same trading day will fail the identity check.
+
 ## Start and resume
 
 This small SCR example produces both capital methods and the Phase 2
