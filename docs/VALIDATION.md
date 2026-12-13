@@ -17,6 +17,25 @@ comparisons below, nine MATLAB stress cases and 22 archived estimates
 passed again. The largest absolute paired statistic was 1.576 across the
 16 dates and stages, below the four-standard-error threshold.
 
+## Python 2.0.0 distribution
+
+On 13 December 2026, all 177 tests passed on Windows with Python 3.14.7,
+NumPy 2.5.5 and SciPy 1.18.1, including the Python and R tutorials.
+The [eight-date checks](#available-capital) used 8,192 paired draws per
+stage, exact sampling and seed 42. The serial and four-process reports
+were identical with direct PCA. The largest absolute paired statistic
+was 1.632 with direct PCA and 1.576 with legacy NSS, both below the
+unchanged four-standard-error threshold. The nine MATLAB stress cases,
+22 archived estimates and 2,676 opening portfolio comparisons passed.
+
+The [release checks](RELEASING.md) verified the source archive and wheel
+at about 84.5 MB each, including byte comparisons of all 20 model inputs
+with the checkout. The wheel ran outside the checkout on Linux with
+Python 3.10 and on Windows and macOS with Python 3.14. These checks cover
+the installed version and CLI, all eight annual archives, accounting
+identities and execution of a small nested calculation. The nested sample
+size serves only to exercise the installed code.
+
 ## Simulation diagnostics
 
 All 70 tests passed on CPython 3.14, including the 59 pre-existing tests.

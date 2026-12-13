@@ -22,7 +22,23 @@ We introduce `openIRM`, the Internal Risk Model of an artificial life insurer, d
 
 ## Start here
 
-Use Python 3.10 or later. From the repository root in an active virtual environment, run
+Use Python 3.10 or later in a virtual environment. The wheel includes
+the historical portfolios and market data. No MATLAB installation is needed.
+
+**Install a published version.** Once openIRM 2.0.0 is available on PyPI,
+install it from any directory with
+
+```sh
+python -m pip install "openirm==2.0.0"
+python -m openirm --version
+```
+
+For the latest published version, use `python -m pip install openirm`.
+See the [changelog](CHANGELOG.md) for compatibility with the earlier
+MATLAB and Python versions.
+
+**Install from the checkout.** Before the first upload, or to work on
+the model and run the repository tests, run these commands from the root.
 
 ```sh
 python -m pip install -e ".[test]"
@@ -63,8 +79,9 @@ conditional expectation**. Individual paths can differ substantially. See
 Run `python tools/validate_capital.py` for the 16 date-based checks using
 only the bundled inputs. Add `--backend process --n-workers 4` to repeat
 them with spawned workers. [GitHub Actions](.github/workflows/ci.yml) runs
-both configurations and the test suite on every push and
-pull request. The [migration tools](tools/migration/README.md)
+both configurations, the test suite and installed wheel checks on every
+push and pull request. The [release guide](docs/RELEASING.md) explains
+how to build, test and publish the package. The [migration tools](tools/migration/README.md)
 cover conversion, archived MATLAB comparisons and nine additional stress cases.
 
 ## Nested simulation
