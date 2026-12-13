@@ -1,5 +1,6 @@
 """Historical initialization and conditional simulations. No process-global state."""
 
+import json
 import warnings
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
@@ -10,7 +11,8 @@ import numpy as np
 from scipy.io import loadmat
 
 from .alm import Balance, opening, project, revalue
-from .contracts import Parameters, Portfolio, outer_year, runoff
+from .config import Parameters, load_parameters
+from .contracts import Portfolio, outer_year, runoff, synthetic
 from .inputs import DATA, historical, parse_day
 from .market import Market, scenarios
 from .risk import NAMES, sample_risks, stress_market
@@ -98,19 +100,40 @@ class Model:
     @classmethod
     def load(cls, trading_day, parameters=None, market_inputs=DATA):
         day = parse_day(trading_day)
-        p = parameters or Parameters()
-        market = Market.load(day, market_inputs)
-        accounts, baskets, ratios = historical(day)
-        accounts[-1] *= 365 * p.dt
-        book = Portfolio(*accounts)
+        p = load_parameters(parameters)
+        market = Market.load(day, market_inputs, p.calib_source)
+        if p.stock_drift is not None:
+            market = replace(market, drift=p.stock_drift)
+        if p.stock_volatility is not None:
+            market = replace(market, vola=p.stock_volatility)
+        if p.portfolio_size is None:
+            accounts, baskets, ratios = historical(day)
+            accounts[-1] *= 365 * p.dt
+            book = Portfolio(*accounts)
+        else:
+            rng = np.random.default_rng([day.toordinal(), 1])
+            book = synthetic(rng, p.portfolio_size, p)
+            baskets = np.zeros((2, 1))
+            ratios = {
+                "cashinitial": 0.0,
+                "piinitial": p.target,
+                "L_initial": 0.0,
+                "L_prior_initial": 0.0,
+                "zeta_gamma": 1.0,
+                "zeta_psi": 1.0,
+            }
+        for name in ratios:
+            if getattr(p, name) is not None:
+                ratios[name] = getattr(p, name)
         prices = market.bond(0, np.arange(1, p.term) * p.dt)
         balance = opening(book, ratios, baskets, prices, p)
         return cls(day, p, book, balance, market, ratios)
 
-    def at_zero(self, *, target=0.20):
+    def at_zero(self, *, target=None):
         # The supplied AC0 parameter file uses a 20% target versus 10% in P/Q.
-        p = replace(self.parameters, target=target)
-        flows = runoff(self.book, self.day.year, p, 65)
+        p = self.parameters
+        p = replace(p, target=p.ac0_target if target is None else target)
+        flows = runoff(self.book, self.day.year, p, p.ac0_years)
         return Valuation(self.day, p, self.book, self.balance, self.market, flows)
 
     def business(self):
@@ -147,26 +170,34 @@ class Model:
                 np.random.default_rng([seed, self.day.toordinal(), 1, batch]),
                 size,
                 self.market.vola,
+                p.risks,
             )
             return result, risks
 
         reserve = book.reserve
+        settings = p.settings(changed_only=True)
+        encoded = json.dumps(settings, separators=(",", ":"))
+        # Ratios alone cannot represent negative equity or an empty book.
+        save_amounts = not p.contributions or reserve == 0
         for result, risks in ordered_map(simulate, batches(n), workers):
             end, b = result.prices, result.closing
             loans = b.bridge + (b.issued * end.bonds[:, :-1]).sum(axis=1)
             assets = b.stock + b.cash + (b.bonds * end.bonds[:, :-1]).sum(axis=1)
             for j, risk in enumerate(risks):
+                total = reserve + b.free[j]
                 row = {
                     "calib_date": self.day.isoformat(),
                     "initial_x": end.x[j],
                     "initial_y": end.y[j],
                     "initial_s": end.stock[j],
-                    "zeta_psi": (b.free[j] + b.equity[j]) / assets[j] / p.psi,
-                    "zeta_gamma": b.free[j] / (reserve + b.free[j]) / p.gamma,
+                    "zeta_psi": (b.free[j] + b.equity[j]) / assets[j] / p.psi
+                    if assets[j]
+                    else 0.0,
+                    "zeta_gamma": b.free[j] / total / p.gamma if total else 0.0,
                     "L_initial": loans[j],
                     "L_prior_initial": b.bridge[j],
-                    "piinitial": b.stock[j] / assets[j],
-                    "cashinitial": b.cash[j] / assets[j],
+                    "piinitial": b.stock[j] / assets[j] if assets[j] else 0.0,
+                    "cashinitial": b.cash[j] / assets[j] if assets[j] else 0.0,
                 }
                 for name, values in (
                     ("bonds", result.purchases),
@@ -177,6 +208,12 @@ class Model:
                     )
                 row.update(zip(NAMES, risk))
                 row.update(projection_dt=p.dt, technical_reserve_1y=reserve)
+                if settings:
+                    row["model_parameters"] = encoded
+                if save_amounts:
+                    row.update(
+                        assets_1y=assets[j], free_1y=b.free[j], equity_1y=b.equity[j]
+                    )
                 yield row
 
     def legacy_book(self, source):
@@ -194,6 +231,8 @@ class Model:
     def at_one(self, row, book):
         """Rebuild the time-one ladder, apply shocks and prepare one Q valuation."""
         p = self.parameters
+        if p.q_target is not None:
+            p = replace(p, target=p.q_target)
         native = "technical_reserve_1y" in row
         if native and (
             not np.isclose(float(row["technical_reserve_1y"]), book.reserve, rtol=1e-12)
@@ -218,7 +257,26 @@ class Model:
 
         held = roll(self.balance.bonds, "bonds")
         issued = roll(self.balance.issued, "liabs")
-        state = opening(book, ratios, np.zeros((2, 1)), prices, p)
+        if native and "assets_1y" in row:
+            assets, free, equity = (
+                float(row[key]) for key in ("assets_1y", "free_1y", "equity_1y")
+            )
+            loan = ratios["L_initial"]
+            bridge = ratios["L_prior_initial"]
+            stock, cash = assets * ratios["piinitial"], assets * ratios["cashinitial"]
+            if (
+                not np.isfinite([assets, free, equity, loan, bridge, stock, cash]).all()
+                or min(assets, free, stock, cash, bridge, loan - bridge) < 0
+                or not np.isclose(
+                    assets, book.reserve + free + equity + loan, rtol=1e-10, atol=1e-4
+                )
+            ):
+                raise ValueError("Invalid P closing amounts")
+            state = Balance(stock, cash, held, issued, bridge, free, equity)
+            held_value, issued_value = assets - stock - cash, loan - bridge
+        else:
+            state = opening(book, ratios, np.zeros((2, 1)), prices, p)
+            held_value, issued_value = state.bonds @ prices, state.issued @ prices
 
         def reconcile(ladder, expected):
             value = ladder @ prices
@@ -236,8 +294,8 @@ class Model:
 
         state = replace(
             state,
-            bonds=reconcile(held, state.bonds @ prices),
-            issued=reconcile(issued, state.issued @ prices),
+            bonds=reconcile(held, held_value),
+            issued=reconcile(issued, issued_value),
         )
         risks = [float(row[k]) for k in NAMES]
         stressed = stress_market(self.market, risks)
@@ -247,7 +305,7 @@ class Model:
             book,
             self.day.year + 1,
             p,
-            70,
+            p.q_years,
             mortality=risks[5],
             lapse=risks[6],
             mass=risks[7],

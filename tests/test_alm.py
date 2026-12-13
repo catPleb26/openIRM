@@ -3,6 +3,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+from openirm import Model
 from openirm.alm import Balance, opening, project, revalue
 from openirm.contracts import Parameters, Portfolio, outer_year, runoff
 from openirm.inputs import historical
@@ -168,3 +169,60 @@ def test_bank_value_and_discounted_trading_gains():
     )
     gains = discount * (t["invested"] + t["market_gain"]) - before * t["invested"]
     assert np.all(np.abs(gains.mean(axis=1)) < 5 * gains.std(axis=1) / np.sqrt(n))
+
+
+@pytest.mark.parametrize(("target", "expected"), [(0, 10), (0.6, 25)])
+def test_protected_shares_and_cap(target, expected):
+    p = Parameters(dt=1, target=target, pimin=0.2, pimax=0.25)
+    m = replace(Market.load("2022-10-15"), beta_x=0, beta_y=0, vola=0)
+    book = Portfolio(*(np.array([x], float) for x in [0, 55, 56, 1, 100, 0, 0]))
+    prices = m.bond(0, np.arange(1, p.term))
+    held = np.array([0.0, 50 / prices[-1]])
+    bs = Balance(50, 0, held, held * 0, 0, 0, 0)
+    flows = runoff(book, 2022, p, 4)
+    result = project(
+        bs,
+        book,
+        flows,
+        scenarios(m, np.random.default_rng(42), 1, len(flows), 1, p.term),
+        p,
+        trace=True,
+    )
+    t = result.trace
+    assert t["stock_plus"][0, 0] == pytest.approx(expected)
+    assert t["protected_stock"][0, 0] == 10
+    assert t["stock"][0, 0] == pytest.approx(0.2 * t["stock_before_sale"][0, 0])
+    assert t["bridge"][0, 0] == pytest.approx(
+        t["benefits"][0, 0] - t["stock_sold"][0, 0]
+    )
+    check_identities(t, book, bs, p)
+    check_capital(result, book)
+    np.testing.assert_allclose(result.direct, result.indirect, atol=1e-10)
+
+
+def test_configured_capital_equality():
+    p = Parameters(
+        dt=0.5,
+        portfolio_size=2000,
+        pimin=0.12,
+        pimax=0.18,
+        target=0.22,
+        q_target=0.14,
+        ac0_target=0.24,
+        bond_years=2,
+        ac0_years=66,
+        q_years=66,
+        prob_female=0.7,
+        arrival_alpha=2,
+        arrival_beta=3,
+        guarantee=0.005,
+    )
+    m = Model.load("2020-01-03", p)
+    for v in (m.at_zero(), m.at_one(next(m.outer(1)), m.business()[1])):
+        result = v.run(32, trace=True)
+        check_identities(result.trace, v.book, v.balance, v.parameters)
+        check_capital(result, v.book)
+        assert np.all(result.trace["stock_plus"] <= p.pimax * result.trace["invested"])
+        draws = v.sample(4096)
+        gap = draws["direct"] - draws["indirect"]
+        assert abs(gap.mean()) < 4 * gap.std(ddof=1) / np.sqrt(gap.size)

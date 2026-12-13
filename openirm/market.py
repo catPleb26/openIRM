@@ -6,8 +6,27 @@ from pathlib import Path
 
 import numpy as np
 from scipy.linalg import expm
+from scipy.special import roots_legendre
 
 from .inputs import DATA, calibration, parse_day
+
+_NODES, _WEIGHTS = roots_legendre(96)
+
+CALIBRATIONS = {
+    "Sim": (
+        "EIOPA_calibrations_simulation_functions.csv",
+        "filtered_NSS_EIOPA_simulation_functions.csv",
+    ),
+    "EIOPA": ("EIOPA_calibrations.csv", "filtered_NSS_EIOPA.csv"),
+    "OIS_1": (
+        "allCalibrations_ois_6mCaps_3m10yForwardAfter1y_neu.csv",
+        "filtered_NSS_OIS.csv",
+    ),
+    "OIS_2": (
+        "allCalibrations_ois_6mCaps_3m10yForwardAfter20y_neu.csv",
+        "filtered_NSS_OIS.csv",
+    ),
+}
 
 
 def loading(a, t):
@@ -41,11 +60,14 @@ class Market:
     vola: float
 
     @classmethod
-    def load(cls, day, folder=DATA):
+    def load(cls, day, folder=DATA, source="Sim"):
         day = parse_day(day)
         folder = Path(folder)
-        rates = calibration(folder / "EIOPA_calibrations_simulation_functions.csv", day)
-        curve = calibration(folder / "filtered_NSS_EIOPA_simulation_functions.csv", day)
+        if source not in CALIBRATIONS:
+            raise ValueError(f"Unknown calibration source {source}")
+        rate_file, curve_file = CALIBRATIONS[source]
+        rates = calibration(folder / rate_file, day)
+        curve = calibration(folder / curve_file, day)
         with (folder / "stock_params.csv").open(encoding="utf-8-sig") as f:
             stock = next(csv.DictReader(f))
         keys = ("beta0", "beta1", "beta2", "beta3", "tau1", "tau2")
@@ -97,6 +119,17 @@ class Market:
     def variance(self, t):
         """Conditional variance of the integrated rate over a tenor t (eq. 5)."""
         a, b = self.alpha_x, self.alpha_y
+        if min(a, b) < 1e-3:
+            # OIS fits reach speeds of 1e-7. The closed form subtracts nearly
+            # equal terms before dividing by squared speeds. Integrate the
+            # smooth covariance kernel directly on the distinct tenors.
+            times, index = np.unique(t, return_inverse=True)
+            nodes = times[:, None] * ((_NODES + 1) / 2)
+            bx = self.beta_x * loading(a, nodes)
+            by = self.beta_y * loading(b, nodes)
+            kernel = (bx + self.rho_xy * by) ** 2 + (1 - self.rho_xy**2) * by**2
+            values = times * (kernel @ _WEIGHTS) / 2
+            return values[index].reshape(np.shape(t))
         x, y = self.beta_x / a, self.beta_y / b
         ca, cb = loading(a, t), loading(b, t)
         return (
@@ -211,12 +244,20 @@ def scenarios(
                 )
             else:
                 integral = (rate + new_rate) * (dt / 2)
-            stock = stock * np.exp(
-                integral
-                + (drift - 0.5 * m.vola**2) * dt
-                + m.vola * np.sqrt(dt) * z[:, -1]
-            )
-            discount = discount * np.exp(-integral)
+            with np.errstate(over="ignore"):
+                stock = stock * np.exp(
+                    integral
+                    + (drift - 0.5 * m.vola**2) * dt
+                    + m.vola * np.sqrt(dt) * z[:, -1]
+                )
+                discount = discount * np.exp(-integral)
             rate = new_rate
-        bonds = np.exp(base[k] - factors @ weight)
+        with np.errstate(over="ignore"):
+            bonds = np.exp(base[k] - factors @ weight)
+        if measure == "P" and any(
+            not np.isfinite(v).all() or np.any(v <= 0) for v in (stock, discount, bonds)
+        ):
+            raise ValueError(
+                f"Unrepresentable P prices at step {k}. Check the calibration date and source."
+            )
         yield Prices(factors[:, 0], factors[:, 1], stock, bonds, discount, rate)

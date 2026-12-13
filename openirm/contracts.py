@@ -5,65 +5,8 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.special import ndtr, ndtri
 
+from .config import Parameters
 from .inputs import tables
-
-
-@dataclass(frozen=True)
-class Parameters:
-    dt: float = 0.25
-    bond_years: float = 3
-    target: float = 0.10
-    guarantee: float = 0.0025
-    gamma: float = 0.15
-    psi: float = 0.10
-    omega: float = 0.3
-    alpha: float = 0.9
-    theta: float = 0.9
-    lapse: float = 0.03
-    contributions: bool = True
-
-    def __post_init__(self):
-        if not (
-            0 < self.dt <= 1
-            and np.isclose(1 / self.dt, self.periods, rtol=0, atol=1e-10)
-        ):
-            raise ValueError("dt must divide one year")
-        if self.term < 2 or not np.isclose(
-            self.bond_years / self.dt, self.term, rtol=0, atol=1e-10
-        ):
-            raise ValueError(
-                "Bond tenor must be an integer number of at least two periods"
-            )
-        if (
-            not 0 < self.theta <= 1
-            or not 0 < self.gamma < 1
-            or not 0 < self.psi < 1
-            or not all(0 <= v <= 1 for v in (self.target, self.omega, self.alpha))
-            or self.guarantee < 0
-            or self.lapse < 0
-        ):
-            raise ValueError("Invalid management or policy parameter")
-
-    @property
-    def periods(self):
-        return round(1 / self.dt)
-
-    @property
-    def term(self):
-        return round(self.bond_years / self.dt)
-
-    @property
-    def guaranteed_growth(self):
-        return (1 + self.guarantee) ** self.dt
-
-    def growth(self, free, reserve):
-        total = free + reserve
-        gamma = np.divide(
-            free, total, out=np.zeros_like(total, dtype=float), where=total > 0
-        )
-        return (
-            1 + np.maximum(self.guarantee, self.omega * (gamma - self.gamma))
-        ) ** self.dt
 
 
 @dataclass(frozen=True)
@@ -88,7 +31,12 @@ class Portfolio:
 
 def _ages(rng, n, mean, sd, low, high):
     lo, hi = ndtr((low - mean) / sd), ndtr((high - mean) / sd)
-    return mean + sd * ndtri(rng.uniform(lo, hi, n))
+    if lo == hi:
+        raise ValueError(
+            "Age distribution has no representable mass in the specified range"
+        )
+    probabilities = np.maximum(np.nextafter(0.0, 1.0), rng.uniform(lo, hi, n))
+    return np.clip(mean + sd * ndtri(probabilities), low, high)
 
 
 def _merge(book):
@@ -113,12 +61,21 @@ def _merge(book):
     )
 
 
-def synthetic(rng, n, p, *, new=False):
+def synthetic(rng, n, p: Parameters, *, new=False):
     """Build the artificial portfolio or a batch of new contracts (Table 2)."""
-    premium = rng.uniform(50, 500, n) * 4 * p.dt
-    sex = rng.integers(2, size=n)
-    entry = _ages(rng, n, 38, 8, 15, 65)
-    exit_age = _ages(rng, n, 73, 5, 65, 80)
+    premium = rng.uniform(p.premium_min, p.premium_max, n) * 4 * p.dt
+    # Preserve the original stream for the default symmetric distribution.
+    sex = (
+        rng.integers(2, size=n)
+        if p.prob_female == 0.5
+        else rng.binomial(1, p.prob_female, n)
+    )
+    entry = _ages(
+        rng, n, p.entry_mean, np.sqrt(p.entry_variance), p.entry_min, p.entry_max
+    )
+    exit_age = _ages(
+        rng, n, p.exit_mean, np.sqrt(p.exit_variance), p.exit_min, p.exit_max
+    )
     age = entry if new else rng.uniform(entry, exit_age)
     elapsed = np.floor((age - entry) * p.periods)
     growth = p.guaranteed_growth
@@ -165,7 +122,14 @@ def outer_year(book, year, p, rng, growth):
     flows = []
     size = book.count.sum()
     for k in range(p.periods):
-        n = rng.poisson(rng.uniform(0.005, 0.022) * size * 4 * p.dt)
+        n = 0
+        if p.new_business:
+            if p.arrival_alpha == p.arrival_beta == 1:
+                rate = rng.uniform(p.arrival_min, p.arrival_max)
+            else:
+                draw = rng.beta(p.arrival_alpha, p.arrival_beta)
+                rate = p.arrival_min + (p.arrival_max - p.arrival_min) * draw
+            n = rng.poisson(rate * size * 4 * p.dt)
         if n:
             entrants = synthetic(rng, n, p, new=True)
             book = _merge(
@@ -211,7 +175,7 @@ def runoff(book, year, p, years, *, mortality=1.0, lapse=1.0, mass=None):
     those two factors vary by market path. No paths × cohorts cube is needed.
     """
     remaining = book.remaining(p)
-    steps = years * p.periods
+    steps = p.steps(years)
     if np.any(remaining > steps):
         raise ValueError("Valuation must cover all contract maturities")
     birth = np.floor(year - book.age).astype(int)

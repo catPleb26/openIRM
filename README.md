@@ -96,6 +96,26 @@ python -m openirm scr --trading-day 2022-10-15 --n-outer 5 --n-inner 128 --n-ac0
 The CLI also accepts the MATLAB `INPUT_name value` syntax and
 `outer_simulation` and `inner_simulation` aliases.
 
+### Model configuration
+
+Pass a `Parameters` object or a single-row CSV to any simulation. The
+[configuration guide](docs/CONFIGURATION.md) covers MATLAB input columns,
+allocation limits, portfolio assumptions, horizons, calibration sources
+and the eight correlated shocks.
+
+```python
+from openirm import Parameters, p_simulation, q_simulation
+
+settings = Parameters(pimin=0.05, pimax=0.25, target=0.15, new_business=False)
+settings.to_csv("study.csv")
+p = p_simulation("2022-10-15", 2, parameters="study.csv")
+ac1 = q_simulation("both", p, n_inner=32)  # inherits the recorded P settings
+```
+
+The CLI accepts `--config study.csv`. To keep the intermediate P, AC0
+and AC1 files from `compute_SCR`, supply `output_path` or `--output-path`.
+The default SCR run writes no files.
+
 ### CSV and restart behavior
 
 * AC files retain scenario metadata followed by `r1`, `r2`, …, one draw per
@@ -112,10 +132,11 @@ The CLI also accepts the MATLAB `INPUT_name value` syntax and
   `cohorts_after_1y` snapshot via SciPy. Native P files instead carry
   `projection_dt` and `technical_reserve_1y` for reconstruction and checks.
   The legacy name `credit_default_rf` is accepted.
-* Set `market_inputs` to a directory with the same three files as the
-  [bundled market CSVs](openirm/data). Use the same calibration folder for
-  all stages. The bundle uses the distribution's top-level `market_inputs`.
-  Its separate, older `matlab_src/market_inputs` folder has different fits.
+* Use the same `market_inputs` directory for all stages. The default
+  `Sim` source uses the distribution's top-level simulation files.
+  The bundle also includes `EIOPA`, `OIS_1` and `OIS_2` research fits.
+  See [markets and shocks](docs/CONFIGURATION.md#markets-and-shocks) for
+  file selection and numerical limitations.
 
 ### Model controls and audit
 

@@ -1,6 +1,7 @@
 """File-based simulation entry points and nested SCR estimation."""
 
 import csv
+import json
 import tempfile
 from contextlib import ExitStack, contextmanager
 from datetime import datetime
@@ -8,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .contracts import Parameters
+from .config import load_parameters
 from .inputs import DATA, parse_day
 from .simulation import Model, ordered_map, positive_int
 
@@ -62,11 +63,13 @@ def p_simulation(
     seed=42,
     output_filename=None,
     discretization_scheme="exact",
-    dt=0.25,
+    dt=None,
+    parameters=None,
     market_inputs=DATA,
 ):
     """Project one physical year and save sufficient state for q_simulation."""
-    model = Model.load(trading_day, Parameters(dt=dt), market_inputs)
+    p = load_parameters(parameters, stage="p", dt=dt)
+    model = Model.load(trading_day, p, market_inputs)
     prefix = _prefix(output_path, output_filename, f"{model.day}_P")
     path = Path(f"{prefix}_risk_factors.csv")
     with _atomic_csv(path) as writer:
@@ -91,12 +94,14 @@ def AC0_simulation(
     seed=42,
     output_filename=None,
     discretization_scheme="exact",
-    dt=0.25,
+    dt=None,
+    parameters=None,
     market_inputs=DATA,
 ):
     """Value today's in-force business and write one row of Q realizations."""
     methods = _methods(AC_method)
-    model = Model.load(trading_day, Parameters(dt=dt), market_inputs)
+    p = load_parameters(parameters, stage="ac0", dt=dt)
+    model = Model.load(trading_day, p, market_inputs)
     result = model.at_zero().sample(
         n_outer,
         seed=seed,
@@ -155,6 +160,7 @@ def q_simulation(
     checkpoint_interval=25,
     discretization_scheme="exact",
     dt=None,
+    parameters=None,
     market_inputs=DATA,
     legacy_source=None,
 ):
@@ -165,9 +171,25 @@ def q_simulation(
     positive_int(checkpoint_interval)
     rows = _read_rows(p_sim_results_file, n_inner)
     first = rows[0]
-    if dt is None:
-        dt = float(first.get("projection_dt", 0.25))
-    model = Model.load(first["calib_date"], Parameters(dt=dt), market_inputs)
+    recorded = first.get("model_parameters")
+    if any(row.get("model_parameters") != recorded for row in rows):
+        raise ValueError("Use one model configuration per P file")
+    if recorded:
+        settings = json.loads(recorded)
+        if not isinstance(settings, dict):
+            raise ValueError("Expected a JSON object in model_parameters")
+        base = load_parameters(settings)
+    else:
+        base = load_parameters(dt=float(first.get("projection_dt", 0.25)))
+    p = load_parameters(parameters, stage="q", dt=dt, base=base)
+    if "technical_reserve_1y" in first:
+        for name, value in vars(base).items():
+            if (
+                name not in ("ac0_target", "ac0_years", "q_target", "q_years")
+                and getattr(p, name) != value
+            ):
+                raise ValueError(f"{name} conflicts with the P configuration")
+    model = Model.load(first["calib_date"], p, market_inputs)
     book = (
         model.business()[1]
         if "technical_reserve_1y" in first
@@ -217,7 +239,8 @@ def generateData_openIRM(
     discretization_scheme="exact",
     *,
     seed=42,
-    dt=0.25,
+    dt=None,
+    parameters=None,
     market_inputs=DATA,
 ):
     """Run P and both Q methods for each non-comment date in the input file."""
@@ -232,7 +255,7 @@ def generateData_openIRM(
     options = {
         "n_workers": n_workers,
         "seed": seed,
-        "dt": dt,
+        "parameters": load_parameters(parameters, stage="p", dt=dt),
         "market_inputs": market_inputs,
         "discretization_scheme": discretization_scheme,
     }
@@ -260,13 +283,19 @@ def compute_SCR(
     n_workers=1,
     seed=42,
     discretization_scheme="exact",
-    dt=0.25,
+    dt=None,
+    parameters=None,
     market_inputs=DATA,
+    output_path=None,
+    output_filename=None,
 ):
-    """Compute nested SCR in memory, retaining only conditional means per row."""
+    """Compute nested SCR. Supply output_path to save P, AC0 and AC1 draws."""
+    if output_filename and output_path is None:
+        raise ValueError("Supply output_path to save SCR simulation files")
     methods = _methods(AC_method)
     positive_int(n_inner)
-    model = Model.load(trading_day, Parameters(dt=dt), market_inputs)
+    p = load_parameters(parameters, stage="scr", dt=dt)
+    model = Model.load(trading_day, p, market_inputs)
     options = {"method": AC_method, "seed": seed, "scheme": discretization_scheme}
     initial = model.at_zero().sample(n_AC0, workers=n_workers, **options)
     book = model.business()[1]
@@ -274,10 +303,34 @@ def compute_SCR(
     def conditional(item):
         j, row = item
         samples = model.at_one(row, book).sample(n_inner, row=j, **options)
-        return {k: v.mean() for k, v in samples.items()}
+        if output_path is None:
+            return None, {k: v.mean() for k, v in samples.items()}
+        return row, samples
 
     rows = model.outer(n_outer, seed=seed, scheme=discretization_scheme)
-    means = list(ordered_map(conditional, enumerate(rows), n_workers))
+    means = []
+    with ExitStack() as stack:
+        if output_path is not None:
+            prefix = _prefix(output_path, output_filename, f"{model.day}_SCR")
+            metadata = {"calib_date": model.day.isoformat(), **model.ratios}
+            _save(f"{prefix}_AC0", methods, [metadata], [initial], n_AC0)
+            outer = stack.enter_context(_atomic_csv(Path(f"{prefix}_risk_factors.csv")))
+            inner = {
+                k: stack.enter_context(_atomic_csv(Path(f"{prefix}_AC1_{k}.csv")))
+                for k in methods
+            }
+        for row, samples in ordered_map(conditional, enumerate(rows), n_workers):
+            if row is not None:
+                row["anzsim_total"] = n_inner
+                if not means:
+                    outer.writerow(row)
+                    for writer in inner.values():
+                        writer.writerow([*row, *(f"r{i + 1}" for i in range(n_inner))])
+                outer.writerow(row.values())
+                for k, writer in inner.items():
+                    writer.writerow([*row.values(), *samples[k]])
+                samples = {k: v.mean() for k, v in samples.items()}
+            means.append(samples)
     return {
         k: scr_from_samples(initial[k], [r[k] for r in means], model.market.bond(0, 1))
         for k in methods
