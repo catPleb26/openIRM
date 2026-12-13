@@ -60,7 +60,7 @@ jobs:
           python-version: "3.14"
       - name: Build the wheel from the source distribution
         run: |
-          python -m pip install build twine
+          python -m pip install build twine PyYAML
           python -m build
           python -m twine check --strict dist/*
       - name: Check contents and release provenance

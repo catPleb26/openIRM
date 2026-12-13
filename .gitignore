@@ -12,3 +12,7 @@ dist/
 .ipynb_checkpoints/
 examples/*/how_to_openIRM.html
 examples/R/how_to_openIRM.md
+.Rhistory
+.RData
+.Rproj.user/
+.DS_Store

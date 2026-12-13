@@ -1,0 +1,40 @@
+cff-version: 1.2.0
+type: software
+title: openIRM for Python
+message: >-
+  If you use openIRM in research, please cite the European Actuarial Journal
+  article below and report the software version used.
+authors:
+  - family-names: Wolf
+    given-names: Mark-Oliver
+    orcid: "https://orcid.org/0000-0002-3698-9266"
+repository-code: "https://github.com/catPleb26/openIRM"
+url: "https://pypi.org/project/openirm/"
+license: MIT
+version: "2.0.1"
+date-released: "2026-12-13"
+preferred-citation:
+  type: article
+  title: >-
+    openIRM: publicly accessible internal risk model of an artificial life
+    insurer for analyzing and benchmarking actuarial methods in the solvency
+    II setting
+  authors:
+    - family-names: Wolf
+      given-names: Mark-Oliver
+      orcid: "https://orcid.org/0000-0002-3698-9266"
+    - family-names: Meyer
+      given-names: Benedict Nikolaus
+      orcid: "https://orcid.org/0009-0006-3589-4384"
+    - family-names: Mahler
+      given-names: Philipp
+      orcid: "https://orcid.org/0009-0005-5773-1036"
+    - family-names: Diehl
+      given-names: Maximilian
+  journal: European Actuarial Journal
+  year: 2026
+  volume: 16
+  issue: 1
+  start: 225
+  end: 282
+  doi: "10.1007/s13385-025-00435-6"

@@ -7,9 +7,27 @@ import zipfile
 from pathlib import Path
 
 import tomllib
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 MAX_BYTES = 100_000_000  # Conservative bound for PyPI's default 100 MB per file.
+
+
+def check_citation(citation, project):
+    """Keep the software record and the preferred paper aligned with PyPI."""
+    record = yaml.safe_load(citation)
+    if (
+        record["version"] != project["version"]
+        or record["license"] != project["license"]
+        or record["repository-code"] != project["urls"]["Repository"]
+    ):
+        raise ValueError("CITATION.cff software metadata differs from pyproject.toml")
+    article = record["preferred-citation"]
+    if (
+        article["type"] != "article"
+        or f"https://doi.org/{article['doi']}" != project["urls"]["Paper"]
+    ):
+        raise ValueError("CITATION.cff must prefer the paper linked on PyPI")
 
 
 def check_dist(directory, tag=None):
@@ -49,6 +67,13 @@ def check_dist(directory, tag=None):
             ):
                 raise ValueError(f"Distribution content mismatch for {name}")
         whl.getinfo(f"{stem}.dist-info/licenses/LICENSE")
+        citation = (ROOT / "CITATION.cff").read_bytes()
+        check_citation(citation, project)
+        if (
+            whl.read(f"{stem}.data/data/share/doc/openirm/CITATION.cff") != citation
+            or sdist.extractfile(f"{stem}/CITATION.cff").read() != citation
+        ):
+            raise ValueError("Citation differs from CITATION.cff")
         for name in (
             "LICENSE",
             "docs/PYPI.md",

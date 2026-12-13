@@ -17,9 +17,9 @@ python tools/migration/compare_matlab.py SOURCE
   against the source arrays.
 * `validate_stresses` runs the baseline and eight individual shocks using
   the original year-one cohorts. Use the module command above to import
-  the same paired statistical check as the native validator. See the
-  [correction log](../../docs/MIGRATION.md) for the PC2 fixture repair
-  and the warning about inconsistent legacy bond ladders.
+  the same paired statistical check as the native validator. The PC2
+  fixture has an extra `n_sim` header. Only this checker removes it in
+  memory. The native reader rejects malformed inputs.
 * `compare_matlab.py` compares AC0 and AC1 estimates against saved results
   for 2022-10-05.
 
@@ -29,6 +29,15 @@ preserve the original yield curve method. New Python experiments use
 
 The [native capital checks](../../docs/VALIDATION.md#reproduce) run separately
 with `python tools/validate_capital.py` and require only bundled data.
+
+## Interpreting differences
+
+The Python estimator deducts the opening bridge at par, counts the final
+issued bond liability once and uses the empirical 99.5% loss quantile
+for SCR. The MATLAB SCR routine used the lower 5% capital tail. Check
+the [original correction log](https://github.com/catPleb26/openIRM/blob/v2.0.0/docs/MIGRATION.md)
+for equation references, incompatible legacy bond ladders and the
+conditions for comparing estimates.
 
 ## Rebuild the inputs
 
@@ -70,5 +79,5 @@ openirm/data before replacing any inputs.
 python -m tools.migration.history_inputs RESEARCH/code/irm/data results/recovered --recover-draws
 ```
 
-See [historical generation](../../docs/HISTORY.md) and the
-[reference comparison](../../docs/HISTORY_VALIDATION.md).
+See [historical generation](../../docs/CONFIGURATION.md#alternative-opening-histories) and the
+[reference comparison](https://github.com/catPleb26/openIRM/blob/v2.0.0/docs/HISTORY_VALIDATION.md).
