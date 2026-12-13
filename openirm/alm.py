@@ -156,7 +156,11 @@ def project(balance, book, flows, paths, p, *, outer=False, method="both", trace
         net_premium = np.maximum(premium - bridge, 0.0)
         liquid = stock + cash + net_premium
         invested = assets + net_premium
-        stock_plus = np.minimum(liquid, p.target * invested)
+        # The protected fraction applies to existing shares. The cap applies
+        # to total invested assets. Never sell unmatured bonds to hit a target.
+        protected = p.pimin * stock
+        desired = min(p.target, p.pimax) * invested
+        stock_plus = np.minimum(liquid, np.maximum(protected, desired))
         buy = (liquid - stock_plus) / prev.bonds[:, -1]
         issue = new_loan / prev.bonds[:, -1]
         if outer:
@@ -180,9 +184,11 @@ def project(balance, book, flows, paths, p, *, outer=False, method="both", trace
         )
         next_free, next_equity, injection = allocation(free, equity, surplus, p)
         due = benefits + repayment - redeemed
-        stock = np.maximum(stock_end - np.maximum(due, 0.0), 0.0)
+        saleable = (1 - p.pimin) * stock_end
+        sold = np.minimum(np.maximum(due, 0.0), saleable)
+        stock = stock_end - sold
         cash = np.maximum(-due, 0.0) + injection
-        bridge = np.maximum(due - stock_end, 0.0)
+        bridge = np.maximum(due - saleable, 0.0)
         next_loans = debt_value + bridge
         next_assets = stock + cash + bond_value
         error = next_assets - next_loans - next_free - next_equity - next_reserve
@@ -200,6 +206,10 @@ def project(balance, book, flows, paths, p, *, outer=False, method="both", trace
             values = {
                 "assets": next_assets,
                 "stock": stock,
+                "stock_plus": stock_plus,
+                "stock_sold": sold,
+                "protected_stock": protected,
+                "stock_before_sale": stock_end,
                 "cash": cash,
                 "bonds": bond_value,
                 "loans": next_loans,

@@ -4,6 +4,7 @@ import argparse
 import sys
 
 from .api import AC0_simulation, compute_SCR, p_simulation, q_simulation
+from .config import read_config
 
 
 def main():
@@ -18,8 +19,8 @@ def main():
         cmd = commands.add_parser(name, aliases=aliases, help=run.__doc__)
         cmd.set_defaults(run=run)
         if run != q_simulation:
-            cmd.add_argument("--trading-day", required=True)
-            cmd.add_argument("--n-outer", type=int, required=True)
+            cmd.add_argument("--trading-day")
+            cmd.add_argument("--n-outer", type=int)
         if run != p_simulation:
             cmd.add_argument(
                 "--ac-method",
@@ -28,7 +29,7 @@ def main():
                 choices=["both", "direct", "indirect"],
             )
         if run in (q_simulation, compute_SCR):
-            cmd.add_argument("--n-inner", type=int, default=1000)
+            cmd.add_argument("--n-inner", type=int)
         if run == q_simulation:
             cmd.add_argument("--p-sim-results-file", required=True)
             cmd.add_argument(
@@ -40,11 +41,15 @@ def main():
             cmd.add_argument("--legacy-source")
         if run == compute_SCR:
             cmd.add_argument("--n-ac0", dest="n_AC0", type=int, required=True)
-        else:
-            cmd.add_argument("--output-path", default="results")
-            cmd.add_argument("--output-filename")
+        cmd.add_argument(
+            "--output-path", default=None if run == compute_SCR else "results"
+        )
+        cmd.add_argument("--output-filename")
         cmd.add_argument("--n-workers", type=int, default=1)
         cmd.add_argument("--seed", type=int, default=42)
+        cmd.add_argument(
+            "--config", dest="parameters", help="Single-row model parameter CSV"
+        )
         cmd.add_argument("--market-inputs", default=argparse.SUPPRESS)
         cmd.add_argument("--dt", type=float, default=argparse.SUPPRESS)
         cmd.add_argument(
@@ -63,6 +68,21 @@ def main():
     )
     run = args.pop("run")
     try:
+        config = read_config(args["parameters"]) if args["parameters"] else {}
+        args["parameters"] = config
+        if run != q_simulation:
+            if args["trading_day"] is None:
+                args["trading_day"] = config.get("calib_date")
+            if args["n_outer"] is None and "anzsim_total" in config:
+                args["n_outer"] = int(config["anzsim_total"])
+            if args["trading_day"] is None or args["n_outer"] is None:
+                parser.error(
+                    "Provide --trading-day and --n-outer or calib_date and anzsim_total in --config"
+                )
+        if run in (q_simulation, compute_SCR) and args["n_inner"] is None:
+            args["n_inner"] = (
+                int(config.get("anzsim_total", 1000)) if run == q_simulation else 1000
+            )
         result = run(**args)
     except (ValueError, KeyError, OSError) as exc:
         parser.error(str(exc))

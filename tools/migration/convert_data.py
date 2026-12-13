@@ -38,12 +38,25 @@ def convert_month(root, days):
     return packed, order, np.stack(baskets)
 
 
+def copy_market_inputs(source, dest):
+    for path in (source / "market_inputs").glob("*.csv"):
+        copyfile(path, dest / path.name)
+    data = source / "matlab_src/irm/data"
+    for name in (
+        "twofhw_data/EIOPA_calibrations.csv",
+        "twofhw_data/allCalibrations_ois_6mCaps_3m10yForwardAfter1y_neu.csv",
+        "0_old/allCalibrations_ois_6mCaps_3m10yForwardAfter20y_neu.csv",
+        "nss_data/filtered_NSS_EIOPA.csv",
+        "nss_data/filtered_NSS_OIS.csv",
+    ):
+        copyfile(data / name, dest / Path(name).name)
+
+
 def convert(source, dest):
     dest.mkdir(exist_ok=True, parents=True)
     data = source / "matlab_src/irm/data"
     root = data / "historic_balance_sheet"
-    for path in (source / "market_inputs").glob("*.csv"):
-        copyfile(path, dest / path.name)
+    copy_market_inputs(source, dest)
     copyfile(root / "complete_time_series.csv", dest / "history.csv")
     life = loadmat(data / "lifetable.mat")
     pca = loadmat(data / "pca_transform_data.mat")

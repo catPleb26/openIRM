@@ -1,10 +1,10 @@
 """One-year non-market-path shocks, paper sections 6.1–6.6."""
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 import numpy as np
 from scipy.optimize import minimize
-from scipy.special import ndtr, ndtri, stdtr, stdtrit
+from scipy.special import log_ndtr, ndtr, ndtri, ndtri_exp, stdtr, stdtrit
 
 from .inputs import tables
 from .market import nss_basis
@@ -26,13 +26,65 @@ CORRELATION[3, 4] = CORRELATION[4, 3] = 0.5
 np.fill_diagonal(CORRELATION, 1)
 
 
-def sample_risks(rng, n, volatility=0.25):
+@dataclass(frozen=True)
+class RiskParameters:
+    """Marginals in NAMES order and the latent Gaussian correlation."""
+
+    pc1_mean: float = -1.167
+    pc1_sd: float = 0.235
+    pc1_shift: float = -0.32
+    pc2_mean: float = 0.0
+    pc2_sd: float = 0.0194
+    pc3_mean: float = 0.0
+    pc3_sd: float = 0.0194
+    volatility_mean: float = 0.0
+    volatility_sd: float = 0.0582
+    credit_scale: float = 0.0587
+    credit_df: float = 13
+    mortality_mean: float = -0.6813
+    mortality_sd: float = 0.1317
+    mortality_shift: float = 0.4896
+    lapse_mean: float = 1.0
+    lapse_sd: float = 0.1941
+    mass_scale: float = 0.0714
+    mass_df: float = 11
+    correlation: tuple = tuple(map(tuple, CORRELATION.tolist()))
+
+    def __post_init__(self):
+        for name, value in vars(self).items():
+            if name == "correlation":
+                continue
+            if not np.isfinite(value) or (
+                name.endswith(("_sd", "_scale", "_df")) and value <= 0
+            ):
+                raise ValueError(f"Invalid risk parameter {name}")
+        if self.mortality_shift < 0:
+            raise ValueError("Mortality shift must be nonnegative")
+        corr = np.asarray(self.correlation, dtype=float)
+        if (
+            corr.shape != (8, 8)
+            or not np.isfinite(corr).all()
+            or not np.allclose(corr, corr.T, atol=1e-12, rtol=0)
+            or not np.allclose(corr.diagonal(), 1, atol=1e-12, rtol=0)
+        ):
+            raise ValueError("Expected a symmetric 8x8 correlation with unit diagonal")
+        try:
+            np.linalg.cholesky(corr)
+        except np.linalg.LinAlgError as exc:
+            raise ValueError("Correlation must be positive definite") from exc
+        object.__setattr__(self, "correlation", tuple(map(tuple, corr.tolist())))
+
+
+def sample_risks(rng, n, volatility=0.25, risks=RiskParameters()):
     """Gaussian copula with the eight calibrated marginal distributions."""
-    z = (rng.standard_normal((n, 8)) @ np.linalg.cholesky(CORRELATION).T).T
+    z = (rng.standard_normal((n, 8)) @ np.linalg.cholesky(risks.correlation).T).T
     u = np.clip(ndtr(z), 1e-15, 1 - 1e-15)
 
     def positive_normal(i, mean, scale):
         # Survival probabilities avoid rounding the upper tail up to 1.
+        if mean < 0:
+            log_tail = np.log1p(-u[i]) + log_ndtr(mean / scale)
+            return mean - scale * ndtri_exp(log_tail)
         return mean - scale * ndtri((1 - u[i]) * ndtr(mean / scale))
 
     def retention(i, scale, df):
@@ -41,14 +93,16 @@ def sample_risks(rng, n, volatility=0.25):
 
     return np.column_stack(
         (
-            np.exp(-1.167 + 0.235 * z[0]) - 0.32,
-            0.0194 * z[1],
-            0.0194 * z[2],
-            positive_normal(3, volatility, 0.0582) - volatility,
-            retention(4, 0.0587, 13),
-            np.exp(-0.6813 + 0.1317 * z[5]) + 0.4896,
-            positive_normal(6, 1, 0.1941),
-            retention(7, 0.0714, 11),
+            np.exp(risks.pc1_mean + risks.pc1_sd * z[0]) + risks.pc1_shift,
+            risks.pc2_mean + risks.pc2_sd * z[1],
+            risks.pc3_mean + risks.pc3_sd * z[2],
+            positive_normal(3, volatility + risks.volatility_mean, risks.volatility_sd)
+            - volatility,
+            retention(4, risks.credit_scale, risks.credit_df),
+            np.exp(risks.mortality_mean + risks.mortality_sd * z[5])
+            + risks.mortality_shift,
+            positive_normal(6, risks.lapse_mean, risks.lapse_sd),
+            retention(7, risks.mass_scale, risks.mass_df),
         )
     )
 

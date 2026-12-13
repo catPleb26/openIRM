@@ -8,9 +8,11 @@ from .api import (
     q_simulation,
     scr_from_samples,
 )
-from .contracts import Parameters, Portfolio, synthetic
+from .config import Parameters
+from .contracts import Portfolio, synthetic
 from .inputs import trading_days
 from .market import Market
+from .risk import RiskParameters
 from .simulation import Model, Valuation
 
 __all__ = [
@@ -19,6 +21,7 @@ __all__ = [
     "Model",
     "Parameters",
     "Portfolio",
+    "RiskParameters",
     "Valuation",
     "compute_SCR",
     "generateData_openIRM",
