@@ -58,14 +58,21 @@ class Parameters:
     stock_drift: float | None = None
     stock_volatility: float | None = None
     risks: RiskParameters = field(default_factory=RiskParameters)
+    pca_sha256: str | None = None
 
     def __post_init__(self):
         if not isinstance(self.risks, RiskParameters):
             raise TypeError("Expected RiskParameters")
         if self.calib_source not in CALIBRATIONS:
             raise ValueError(f"Unknown calibration source {self.calib_source}")
+        if self.pca_sha256 is not None and (
+            not isinstance(self.pca_sha256, str)
+            or len(self.pca_sha256) != 64
+            or any(c not in "0123456789abcdef" for c in self.pca_sha256)
+        ):
+            raise ValueError("Expected lowercase pca_sha256 digest")
         for key, value in vars(self).items():
-            if key in ("risks", "calib_source") or value is None:
+            if key in ("risks", "calib_source", "pca_sha256") or value is None:
                 continue
             if key in ("new_business", "contributions"):
                 if not isinstance(value, bool):
@@ -211,7 +218,7 @@ def read_config(path):
 
 
 def _parse_value(key, value):
-    if key == "calib_source":
+    if key in ("calib_source", "pca_sha256"):
         return value
     if key == "risk_correlation":
         return json.loads(value) if isinstance(value, str) else value

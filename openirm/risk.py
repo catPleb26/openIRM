@@ -78,7 +78,21 @@ class RiskParameters:
 def sample_risks(rng, n, volatility=0.25, risks=RiskParameters()):
     """Gaussian copula with the eight calibrated marginal distributions."""
     z = (rng.standard_normal((n, 8)) @ np.linalg.cholesky(risks.correlation).T).T
-    u = np.clip(ndtr(z), 1e-15, 1 - 1e-15)
+    return _marginals(z, np.clip(ndtr(z), 1e-15, 1 - 1e-15), volatility, risks)
+
+
+def risk_quantiles(probabilities, volatility=0.25, risks=RiskParameters()):
+    """Marginal quantiles in NAMES order, one row per probability."""
+    probs = np.atleast_1d(np.asarray(probabilities, dtype=float))
+    if probs.ndim != 1 or not np.all((probs > 0) & (probs < 1)):
+        raise ValueError("Expected probabilities between zero and one")
+    if not np.isfinite(volatility) or volatility < 0:
+        raise ValueError("Expected finite nonnegative stock volatility")
+    u = np.broadcast_to(probs, (len(NAMES), len(probs)))
+    return _marginals(ndtri(u), u, volatility, risks)
+
+
+def _marginals(z, u, volatility, risks):
 
     def positive_normal(i, mean, scale):
         # Survival probabilities avoid rounding the upper tail up to 1.
@@ -143,7 +157,7 @@ def fit_nss(tenors, yields, initial):
     return (*best.x[:4], *np.exp(best.x[4:]))
 
 
-def stress_market(market, risks):
+def stress_market(market, risks, *, pca=None):
     pc1, pc2, pc3, vol, credit, mortality, lapse, mass = risks
     if (
         not np.isfinite(risks).all()
@@ -155,8 +169,11 @@ def stress_market(market, risks):
     nss = market.nss
     if pc1 or pc2 or pc3:
         # The mean drops out when adding shocks to PCA scores.
-        loadings = tables()[1]
-        tenors = np.arange(1, len(loadings) + 1) * 0.25
+        if pca is None:
+            loadings = tables()[1]
+            tenors = np.arange(1, len(loadings) + 1) * 0.25
+        else:
+            loadings, tenors = pca.loadings, pca.tenors
         yields = market.yield_rate(tenors) + loadings @ [pc1, pc2, pc3]
         nss = fit_nss(tenors, yields, nss)
     return replace(market, vola=market.vola + vol, nss=nss)

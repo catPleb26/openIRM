@@ -65,11 +65,32 @@ def tables():
         return f["life"], f["loadings"]
 
 
-def calibration(path, day):
-    with path.open(encoding="utf-8-sig") as f:
-        rows = list(csv.DictReader(f))
-    valid = [r for r in rows if date.fromisoformat(r["Date"]) <= day]
-    if not valid:
-        raise ValueError(f"No calibration in {path} on or before {day}")
-    row = max(valid, key=lambda r: r["Date"])
-    return {k: float(v) for k, v in row.items() if k != "Date"}
+def numeric_rows(path, fields, *, dated=False):
+    """Read finite numeric fields by name, optionally indexed by unique ISO date."""
+    with Path(path).open(encoding="utf-8-sig", newline="") as stream:
+        reader = csv.DictReader(stream)
+        names = reader.fieldnames or []
+        required = set(fields) | ({"Date"} if dated else set())
+        if len(set(names)) != len(names) or not required.issubset(names):
+            raise ValueError(
+                f"Missing or duplicate columns in {path}, expected {sorted(required)}"
+            )
+        rows = {}
+        for i, row in enumerate(reader):
+            if None in row or None in row.values():
+                raise ValueError(f"Invalid row length in {path} line {reader.line_num}")
+            key = date.fromisoformat(row["Date"]) if dated else i
+            if key in rows:
+                raise ValueError(f"Duplicate calibration date {key} in {path}")
+            rows[key] = tuple(float(row[k]) for k in fields)
+    if not rows or not np.isfinite(list(rows.values())).all():
+        raise ValueError(f"Expected nonempty finite data in {path}")
+    return dict(sorted(rows.items()))
+
+
+def calibration(path, day, fields):
+    rows = numeric_rows(path, fields, dated=True)
+    for when in reversed(rows):
+        if when <= day:
+            return when.isoformat(), rows[when]
+    raise ValueError(f"No calibration in {path} on or before {day}")

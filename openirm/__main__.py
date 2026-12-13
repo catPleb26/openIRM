@@ -7,7 +7,9 @@ from contextlib import ExitStack
 from pathlib import Path
 
 from .api import AC0_simulation, compute_SCR, p_simulation, q_simulation
+from .calibration import calibrate
 from .config import read_config
+from .market import CALIBRATIONS
 from .reporting import Reporting
 
 
@@ -89,6 +91,28 @@ def main():
             choices=["exact", "OUexact", "euler"],
             default="exact",
         )
+    cmd = commands.add_parser(
+        "calibrate", help="Fit risk factors and yield PCA to a new directory"
+    )
+    cmd.set_defaults(run=calibrate)
+    cmd.add_argument(
+        "--output-path", required=True, help="New directory for simulation inputs"
+    )
+    cmd.add_argument("--market-inputs", default=argparse.SUPPRESS)
+    cmd.add_argument("--source", choices=CALIBRATIONS, default="Sim")
+    cmd.add_argument("--pca-source", choices=CALIBRATIONS)
+    cmd.add_argument("--start", help="First PCA observation date (inclusive)")
+    cmd.add_argument("--end", help="Last PCA observation date (inclusive)")
+    cmd.add_argument("--equity-day", help="Fit stock volatility for this date")
+    cmd.add_argument(
+        "--equity-loss",
+        type=float,
+        help="Equity loss at the 0.5th percentile (default 0.45)",
+    )
+    inputs = cmd.add_mutually_exclusive_group()
+    inputs.add_argument("--observations", help="CSV of joint risk factor observations")
+    inputs.add_argument("--targets", help="JSON overrides for marginal targets")
+
     # The published executable accepts INPUT_name value pairs.
     args = vars(
         parser.parse_args(
@@ -100,6 +124,9 @@ def main():
     )
     run = args.pop("run")
     try:
+        if run == calibrate:
+            print(run(**args))
+            return
         config = read_config(args["parameters"]) if args["parameters"] else {}
         args["parameters"] = config
         if run != q_simulation:

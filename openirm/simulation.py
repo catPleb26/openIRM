@@ -24,6 +24,7 @@ from .contracts import (
 from .experiment import BATCH_SIZE, Batch, scenario_stream
 from .inputs import DATA, historical, parse_day
 from .market import Market, scenarios
+from .pca import YieldPCA
 from .risk import NAMES, sample_risks, stress_market
 
 
@@ -187,12 +188,20 @@ class Model:
     balance: Balance
     market: Market
     ratios: dict
+    pca: YieldPCA | None = None
 
     @classmethod
     def load(cls, trading_day, parameters=None, market_inputs=DATA):
         day = parse_day(trading_day)
         p = load_parameters(parameters)
         market = Market.load(day, market_inputs, p.calib_source)
+        pca = None
+        if p.pca_sha256 is not None:
+            pca = YieldPCA.from_json(
+                Path(market_inputs) / "pca.json", sha256=p.pca_sha256
+            )
+            if len(pca.tenors) < 6:
+                raise ValueError("NSS stress fitting needs at least six tenors")
         if p.stock_drift is not None:
             market = replace(market, drift=p.stock_drift)
         if p.stock_volatility is not None:
@@ -218,7 +227,7 @@ class Model:
                 ratios[name] = getattr(p, name)
         prices = market.bond(0, np.arange(1, p.term) * p.dt)
         balance = opening(book, ratios, baskets, prices, p)
-        return cls(day, p, book, balance, market, ratios)
+        return cls(day, p, book, balance, market, ratios, pca)
 
     def at_zero(self, *, target=None):
         # The supplied AC0 parameter file uses a 20% target versus 10% in P/Q.
@@ -346,6 +355,10 @@ class Model:
         if p.q_target is not None:
             p = replace(p, target=p.q_target)
         native = "technical_reserve_1y" in row
+        if native:
+            settings = json.loads(row.get("model_parameters", "{}"))
+            if settings.get("pca_sha256") != p.pca_sha256:
+                raise ValueError("The PCA fit does not match the P configuration")
         if native and (
             not np.isclose(float(row["technical_reserve_1y"]), book.reserve, rtol=1e-12)
             or float(row["projection_dt"]) != p.dt
@@ -410,7 +423,7 @@ class Model:
             issued=reconcile(issued, issued_value),
         )
         risks = [float(row[k]) for k in NAMES]
-        stressed = stress_market(self.market, risks)
+        stressed = stress_market(self.market, risks, pca=self.pca)
         new_prices = stressed.bond(1, tenors, *initial[:2])
         state, cost = revalue(state, prices, new_prices, risks[4], p)
         flows = runoff(
