@@ -7,7 +7,7 @@ reports together with their original names. SQLite is included with Python.
 
 ## Generated histories
 
-A generated [history](HISTORY.md) has its own month-end checkpoints.
+A generated [history](CONFIGURATION.md#alternative-opening-histories) has its own month-end checkpoints.
 P rows include `history_id`. The experiment records the selected digest
 and date convention under `specification.inputs.history`. Use the same
 history directory for Q and when resuming the experiment. A replacement
@@ -15,7 +15,7 @@ history for the same trading day will fail the identity check.
 
 ## Start and resume
 
-This small SCR example produces both capital methods and the Phase 2
+This small SCR example produces both capital methods and
 diagnostics. Use larger counts for a research run.
 
 ```python
@@ -79,7 +79,7 @@ statistics follows the [diagnostics guide](DIAGNOSTICS.md). Reserve disk
 space for the checkpoint alongside the final files, particularly when
 saving full path traces.
 
-With the [process backend](OPTIMIZATION.md#running-with-processes), only
+With the [process backend](../README.md#parallel-simulations), only
 the coordinator updates the journal, writes files and invokes progress
 callbacks. Resume can switch between whole scenarios and inner batches as
 the number of remaining rows changes. A partial AC1 row is always replayed
@@ -97,7 +97,7 @@ Q's `save_policy` controls **CSV publication**. `periodic` publishes every
 `checkpoint_interval` rows, `every_row` after each row and `final_only`
 at completion. All three journal each complete row. CSV snapshots can lag
 the journal or be incomplete after a crash. Recovery rebuilds them from
-committed data. Pre-Phase-3 snapshots lack a journal and cannot be resumed.
+committed data. Older snapshots without a journal cannot be resumed.
 
 The manifest is marked `running` before simulation, `interrupted` after a
 caught failure and `complete` after publication. An abrupt exit may leave

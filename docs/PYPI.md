@@ -47,6 +47,7 @@ NSS curve fit, pass `--curve-stress nss_legacy` or use
 `Parameters(curve_stress="nss_legacy")` in Python. Python and MATLAB
 use different random streams. See the [validation results](https://github.com/catPleb26/openIRM/blob/main/docs/VALIDATION.md).
 
-Please cite [Wolf, Meyer, Mahler and Diehl, European Actuarial Journal (2025)](https://doi.org/10.1007/s13385-025-00435-6)
-when using openIRM in research. Distributed under the
+Please cite [Wolf, Meyer, Mahler and Diehl (2026), *European Actuarial Journal*, 16(1), 225–282](https://doi.org/10.1007/s13385-025-00435-6)
+and report the software version. See [CITATION.cff](https://github.com/catPleb26/openIRM/blob/main/CITATION.cff)
+for the authors and publication details. Distributed under the
 [MIT license](https://github.com/catPleb26/openIRM/blob/main/LICENSE).

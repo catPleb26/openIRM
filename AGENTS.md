@@ -6,6 +6,10 @@ Share accounting logic through `openirm.alm.project` across daily histories
 and prospective simulations. Keep the NumPy/SciPy runtime independent of
 MATLAB and local research checkouts.
 
+For research attribution, use the preferred article in [CITATION.cff](CITATION.cff)
+and report the actual installed software version. Keep the software version
+and release date in that file synchronized with each release.
+
 ## Run and verify changes
 
 Work from the repository root in a Python 3.10+ virtual environment. Reuse
@@ -43,12 +47,13 @@ python tools/validate_capital.py --backend process --n-workers 4
 ## Resolve mathematical questions
 
 Consult the [EAJ paper](https://doi.org/10.1007/s13385-025-00435-6) and
-[correction log](docs/MIGRATION.md) before changing model equations. Check
+[archived correction log](https://github.com/catPleb26/openIRM/blob/v2.0.0/docs/MIGRATION.md)
+before changing model equations. Check
 the [publisher correction](https://doi.org/10.1007/s13385-025-00440-9) if
 an older PDF has ambiguous equation references or table alignment.
 Compare against openIRM MATLAB 1.1.5 when available. If sources disagree, derive the
 result under the stated assumptions, test it, and record the equation,
-discrepancy, decision and numerical effect in the correction log.
+discrepancy, decision and numerical effect in the [changelog](CHANGELOG.md).
 
 - P projects one physical year. AC0 and conditional AC1 use Q with closed
   business and complete runoff. Preserve the year-one portfolio, debt and
@@ -79,7 +84,7 @@ discrepancy, decision and numerical effect in the correction log.
   NSS betas are in percentage points, yields in decimals.
 - **Look-ahead.** Select the latest eligible rate and curve independently,
   even for descending tables. Bound [PCA training](docs/CALIBRATION.md) by
-  the backtest date. [Historical replay](docs/HISTORY.md) deliberately labels
+  the backtest date. [Historical replay](docs/CONFIGURATION.md#alternative-opening-histories) deliberately labels
   closes one day early. Keep that convention out of new research histories.
 - **Reproducibility.** Preserve `scenario_id` across filtering and sorting.
   Keep Q draws tied to that ID. Include new model inputs in the
@@ -103,8 +108,7 @@ discrepancy, decision and numerical effect in the correction log.
   Keep commits focused. When asked to publish, push milestones to the feature
   branch, open requested PRs as drafts by default and verify both CI jobs.
 - Update the relevant guide and examples alongside behavior changes. Record
-  measured results in [validation](docs/VALIDATION.md) or the
-  [history report](docs/HISTORY_VALIDATION.md) with assumptions, dates,
+  measured results in [validation](docs/VALIDATION.md) with assumptions, dates,
   seeds, sample sizes and uncertainty. Distinguish observations from proofs.
   Keep this file in sync when commands or conventions change. Run
   `git diff --check` and summarize changes, checks and limitations.

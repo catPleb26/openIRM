@@ -6,7 +6,7 @@ output: html_document
 
 How much capital does a life insurer have today, and how might that change
 in one year? This example follows the nested simulation in the
-[openIRM paper by Wolf et al. (2025)](https://doi.org/10.1007/s13385-025-00435-6).
+[openIRM paper by Wolf et al. (2026)](https://doi.org/10.1007/s13385-025-00435-6).
 R calls the Python package through its command-line interface, then reads
 the results into data frames. The calculations below use only base R.
 

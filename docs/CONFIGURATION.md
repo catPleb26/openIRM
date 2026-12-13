@@ -99,7 +99,7 @@ assert quarterly.term == 12 and monthly.term == 36
 In CSV, use a decimal such as `0.08333333333333333` for the monthly step.
 Legacy `tau` counts steps unless `tau_unit=years`. A three-year quarterly
 bond therefore corresponds to `tau=12` in steps. The
-[historical generator](HISTORY.md) retains its daily grid.
+[historical generator](#alternative-opening-histories) retains its daily grid.
 
 ## Conditional yield curve stress
 
@@ -121,7 +121,7 @@ Q and SCR override the CSV. Use a finite, positive decay time in years.
   It ignores the decay time. Use this method for comparisons to the
   published MATLAB results. Random generators differ between languages.
 
-To reproduce scenario 0 in the [research note](curve-stress/curve-stress.pdf),
+To reproduce scenario 0 in the [research note](https://github.com/catPleb26/openIRM/blob/v2.0.0/docs/curve-stress/curve-stress.pdf),
 draw the original batch of 16 P states and revalue the first state with
 common random numbers. The outer batch size matters for reproducing P.
 
@@ -192,11 +192,52 @@ amounts by maturity. The opening free reserve is capped by own funds.
 
 ## Alternative opening histories
 
-Use [historical generation](HISTORY.md) to change the past development of
-the insurer. Pass the resulting directory as `history_inputs` or
-`--history-inputs` and omit prospective `portfolio_size`. The latter
-requests a new synthetic portfolio. Generation has its own daily settings.
-Prospective parameters inherit the guarantee unless explicitly supplied.
+The default simulation uses the published opening portfolio. To change
+how the insurer developed before valuation, supply daily stock levels.
+The package includes yield curves and a life table. Save this illustrative
+series as `levels.csv`.
+
+```csv
+Date,stock
+2022-10-13,100
+2022-10-14,99.5
+2022-10-15,99.5
+```
+
+Use at least two consecutive calendar dates, one positive finite level per
+day. Carry the last known close over weekends when appropriate. The first
+date initializes a new insurer. Use a fresh directory for each history.
+
+```sh
+python -m openirm history generate --observations levels.csv --output-path results/my-history
+python -m openirm history validate --history-inputs results/my-history
+python -m openirm scr --trading-day 2022-10-15 --history-inputs results/my-history --n-outer 3 --n-inner 8 --n-ac0 32
+```
+
+To change the assumptions, add `--config study.json` to `history generate`.
+For example, use `{"portfolio_size": 5000, "guarantee": 0.015, "seed": 2016}`.
+The [guarantee study](../examples/guarantee_study.py) compares a prospective
+change with one applied from inception. The same workflow in Python starts
+with `levels.csv` and a different output directory.
+
+```python
+from openirm import Model
+from openirm.history import HistoryConfig, generate_history
+
+config = HistoryConfig.from_preset(portfolio_size=5000, guarantee=0.015, seed=2016)
+history = generate_history(config, observations="levels.csv", output_path="results/custom")
+history.validate()
+model = Model.load("2022-10-15", history_inputs=history)
+print(model.parameters.guarantee)
+```
+
+Supply the same history to P and Q. Omit prospective `portfolio_size`,
+which requests a synthetic opening. The prospective guarantee inherits
+the historical value unless explicitly overridden. To restart interrupted
+generation, repeat the command with `--resume` and unchanged inputs.
+See [recovery](REPRODUCIBILITY.md#generated-histories) for identity checks.
+Only the [original MATLAB replay](../tools/migration/README.md) labels
+closes one day early. Use actual observation dates for new studies.
 
 ## Markets and shocks
 
@@ -217,7 +258,7 @@ time windows and the command to generate an entire configuration.
 Some original OIS fits have extreme physical drifts. For example, both
 2018-07-13 fits produce prices outside floating-point range. P raises an
 error for such prices. Check the fit before using a research source.
-See the [correction log](MIGRATION.md).
+See the [correction log](https://github.com/catPleb26/openIRM/blob/v2.0.0/docs/MIGRATION.md).
 
 Use `Parameters(risks=RiskParameters(...))` to change the eight marginals.
 Prefix the following field names with `risk_` in CSV. The table gives

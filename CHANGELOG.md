@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Added a machine-readable citation for the Python package and journal article.
+- Consolidated usage guides and linked previous studies to the 2.0.0 archive.
+- Added an installed-package check for saving and resuming CLI experiments.
+
 ## 2.0.0
 
 First Python distribution of openIRM, following the MATLAB 1.1.5 research model.
@@ -16,7 +22,7 @@ First Python distribution of openIRM, following the MATLAB 1.1.5 research model.
 
 New runs use direct PCA with a 10-year forward shock decay. Select
 `nss_legacy` for the paper's curve fitting method. See the
-[model corrections](docs/MIGRATION.md) and [validation](docs/VALIDATION.md)
+[model corrections](https://github.com/catPleb26/openIRM/blob/v2.0.0/docs/MIGRATION.md) and [validation](docs/VALIDATION.md)
 for further differences from MATLAB. Random streams differ between
 implementations.
 

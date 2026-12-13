@@ -114,7 +114,7 @@ controls how the target becomes a continuous curve.
 
 For the effective stressed curve call `valuation.market.yield_rate(t)`.
 Under direct PCA, `valuation.market.nss` still holds the base curve.
-See the [derivation and comparison](curve-stress/curve-stress.pdf).
+See the [derivation and comparison](https://github.com/catPleb26/openIRM/blob/v2.0.0/docs/curve-stress/curve-stress.pdf).
 
 ## Fitting risk factors
 
@@ -139,7 +139,7 @@ For the two shifted lognormals the solver takes the lower-dispersion solution
 with the specified arithmetic mean. Normal centers apply before truncation.
 The Student t distributions are centered at one and conditioned on [0, 1].
 One tail target identifies the scale with degrees of freedom held fixed.
-The fit preserves the supplied Gaussian copula. See the [correction log](MIGRATION.md#market-and-risk-factors).
+The fit preserves the supplied Gaussian copula. See the [correction log](https://github.com/catPleb26/openIRM/blob/v2.0.0/docs/MIGRATION.md#market-and-risk-factors).
 
 ```python
 from openirm import CalibrationTargets, RiskParameters, fit_targets, risk_quantiles

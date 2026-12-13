@@ -2,3 +2,4 @@
 *.py text eol=lf
 *.npz binary
 *.csv text eol=lf
+*.cff text eol=lf
