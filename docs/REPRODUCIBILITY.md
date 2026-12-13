@@ -99,6 +99,22 @@ A missing or corrupt checkpoint, a modified retained report or an edited
 final file fails validation. Keep the original artifacts for investigation
 and use a new stem if they cannot be restored.
 
+## Replaying a curve stress
+
+New P files record `curve_stress` and `forward_decay_years` even at their
+defaults. File-based Q inherits these values. If an older file has no
+curve method, Q uses `nss_legacy`. A fresh Q run can override either field
+while retaining the original P state, PCA basis and scenario IDs. For
+paired comparisons use a different output stem for each method and the
+same seed and sample size. The Q manifest records the effective settings
+under `specification.parameters`. The embedded P settings describe the
+source scenario.
+
+The method and time scale are part of the experiment fingerprint. Changing
+either invalidates a resume. To reproduce a run from a previous code
+revision, start a new experiment with the [legacy setting](CONFIGURATION.md#conditional-yield-curve-stress)
+or use the original revision for its checkpoint.
+
 ## Scenario identifiers and random streams
 
 Each new P row has a zero-based `scenario_id`. It is local to the outer

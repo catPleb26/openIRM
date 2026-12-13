@@ -8,6 +8,14 @@ This is a native NumPy/SciPy port of openIRM MATLAB 1.1.5, based on the
 This migration was done by Mark-Oliver Wolf and GPT-6.3 Astra High Thinking.
 Please remember to cite the [European Actuarial Journal paper](https://doi.org/10.1007/s13385-025-00435-6) if you used openIRM for your research.
 
+**Reproducing the original interest rate stress.** New Python runs apply
+the three PCA shocks directly, with a 10-year forward shock decay beyond
+the final PCA maturity. To use the paper implementation's NSS refit, pass
+`Parameters(curve_stress="nss_legacy")` as `parameters=` or use
+`--curve-stress nss_legacy`. The [research note](docs/curve-stress/curve-stress.pdf)
+and [reproducible comparison](docs/curve-stress/README.md) document the
+runtime and capital effects.
+
 ## Abstract
 
 We introduce `openIRM`, the Internal Risk Model of an artificial life insurer, designed to allow an easy benchmarking of nested simulation techniques for Solvency Capital Requirement (SCR) estimation under Solvency II and other actuarial methods. `openIRM` integrates an economic scenario generator and a cash flow projection model, enabling the computation of the available capital (basic own funds) through both the direct and indirect method. Leveraging a two-factor Gaussian model for stochastic short rates and a generalized Black-Scholes model for stock dynamics, the framework supports policyholder investments via guaranteed minimum-income benefit contracts. We extend the asset-liability management model by Diehl et al. (2022), and prove the theoretical convergence of the direct and indirect method under appropriate assumptions. Calibrated using interest rate caps from 2016 to the end of 2023, `openIRM` allows estimation of available capital distributions and SCR dynamics for each trading day in that range.
@@ -135,8 +143,9 @@ python -m openirm scr --trading-day 2022-10-15 --history-inputs results/study/hi
 
 The [calibration guide](docs/CALIBRATION.md) shows how to fit the eight
 shocks from tail targets or joint observations, estimate equity volatility
-and rebuild yield PCA from published or custom curves. Existing simulations
-keep their original settings. To create and use a separate fit, run
+and rebuild yield PCA from published or custom curves. The
+[curve settings](docs/CONFIGURATION.md#conditional-yield-curve-stress)
+control how these loadings affect AC1. To create and use a separate fit, run
 
 ```sh
 python -m openirm calibrate --end 2022-10-15 --output-path results/calibrated
@@ -237,6 +246,8 @@ valuations. It streams market dates in batches of up to 2,048 paths.
 The closed-book projection precomputes decrement-weighted initial wealth
 and premiums so it needs only two accumulation factors per path.
 Workers share input data and process separate batches or outer rows.
+The [optimization plan](docs/OPTIMIZATION.md) covers worker selection,
+curve fitting and proposed performance experiments.
 
 The lower-level modules expose synthetic cohorts, the optional Vasicek
 research model and individual projection operations. MATLAB project files,

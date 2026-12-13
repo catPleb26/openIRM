@@ -56,9 +56,11 @@ dt,bond_years,pimin,pimax,target,ac0_target,q_target,new_business
 * P is the single physical year of the SCR calculation. AC0 and AC1 are
   closed-book valuations. Each horizon must cover all maturities and contain
   a whole number of steps. A shorter projection fails before valuation.
-* Native P files store changed model settings as JSON in `model_parameters`.
+* Native P files store both curve settings and other changed parameters
+  as JSON in `model_parameters`.
   Run `q_simulation("both", p_file)` to inherit them. A Q file may override
-  `q_target` and `q_years`. Changing shared settings requires a new P run.
+  `q_target`, `q_years`, `curve_stress` and `forward_decay_years`.
+  Changing shared settings requires a new P run.
   Use the same external `market_inputs` directory if you supplied one.
   Previous Python files with only `projection_dt` still work. For a MATLAB
   risk file follow the [legacy instructions](../README.md#csv-and-restart-behavior).
@@ -69,6 +71,52 @@ dt,bond_years,pimin,pimax,target,ac0_target,q_target,new_business
   Both AC0 and AC1 files specify `measure=Q`, so the reader defaults to
   AC1 for Q unless the caller selects AC0. The supported asset model is
   `model_choice=2fhw`.
+
+## Conditional yield curve stress
+
+| Python or CSV field | CLI option | Default for new runs |
+| --- | --- | --- |
+| `curve_stress` | `--curve-stress` | `pca_direct` |
+| `forward_decay_years` | `--forward-decay-years` | `10.0` |
+
+These settings affect AC1. P records them for Q. They leave the P shocks,
+time-zero valuation and opening portfolio unchanged. CLI options on P,
+Q and SCR override the CSV. Use a finite, positive decay time in years.
+
+* **Direct PCA** keeps the original NSS curve and adds the PCA changes
+  using [integrated loadings](CALIBRATION.md#yield-curve-pca). Beyond the
+  final maturity, the instantaneous forward shock decays exponentially.
+  After one decay time, 36.8% of the final forward shock remains. Ten
+  years is a modeling assumption. Use other values for sensitivity tests.
+* **Legacy NSS** selects the original nonlinear refit and its extrapolation.
+  It ignores the decay time. Use this method for comparisons to the
+  published MATLAB results. Random generators differ between languages.
+
+To reproduce scenario 0 in the [research note](curve-stress/curve-stress.pdf),
+draw the original batch of 16 P states and revalue the first state with
+common random numbers. The outer batch size matters for reproducing P.
+
+```python
+from openirm import Model
+
+day = "2022-10-15"
+base = Model.load(day)
+row = next(base.outer(16, seed=42))
+book = base.business()[1]
+for settings in ({"forward_decay_years": 10}, {"curve_stress": "nss_legacy"}):
+    valuation = Model.load(day, settings).at_one(row, book)
+    print(settings, valuation.sample(1024, seed=42)["direct"].mean())
+```
+
+For new P files, Q inherits the recorded method unless explicitly
+overridden. For older P files without a method, file-based Q assumes
+`nss_legacy`. Low-level `Model.at_one` always uses its model's settings.
+For a new P or SCR run using an old parameter CSV, explicitly request
+`nss_legacy` to reproduce the earlier behavior. For example, run
+
+```sh
+python -m openirm scr --trading-day 2022-10-15 --n-outer 2 --n-inner 8 --n-ac0 32 --curve-stress nss_legacy
+```
 
 ## Management and portfolio settings
 

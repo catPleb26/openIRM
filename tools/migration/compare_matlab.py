@@ -48,7 +48,12 @@ def main():
         compare(zero, folder, "183521_AC0")
         risk_file = folder / "tmp_2022_10_05_20260327_183229_risk_factors.csv"
         one = q_simulation(
-            "both", risk_file, n_inner=1024, output_path=output, legacy_source=source
+            "both",
+            risk_file,
+            n_inner=1024,
+            output_path=output,
+            legacy_source=source,
+            parameters={"curve_stress": "nss_legacy"},
         )
         compare(one, folder, "183303_AC1")
 

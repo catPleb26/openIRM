@@ -25,7 +25,10 @@ def legacy_cases(source):
             header = header[1:]
         row = dict(zip(header, values, strict=True))
         row["credit_default_risk_factor"] = row.pop("credit_default_rf")
-        model = Model.load(datetime.strptime(row["calib_date"], "%d.%m.%Y").date())
+        model = Model.load(
+            datetime.strptime(row["calib_date"], "%d.%m.%Y").date(),
+            {"curve_stress": "nss_legacy"},
+        )
         check(model.at_one(row, model.legacy_book(source)), 4096, path.stem)
 
 

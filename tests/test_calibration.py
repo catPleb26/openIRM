@@ -171,8 +171,11 @@ def test_additive_pca_preserves_curve_residual(monkeypatch):
         np.testing.assert_allclose(yields, expected)
         return initial
 
+    risks = [*shifts, 0, 1, 1, 1, 1]
+    direct = stress_market(m, risks, pca=fit)
+    np.testing.assert_allclose(direct.yield_rate(fit.tenors), expected, atol=1e-14)
     monkeypatch.setattr("openirm.risk.fit_nss", check_grid)
-    stress_market(m, [*shifts, 0, 1, 1, 1, 1], pca=fit)
+    stress_market(m, risks, pca=fit, curve_stress="nss_legacy")
 
 
 def test_custom_source_and_observation_csv(tmp_path):

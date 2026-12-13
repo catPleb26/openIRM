@@ -87,7 +87,8 @@ def test_copula_and_stress():
     assert (risks[:, 4:] >= 0).all() and (risks[:, [4, 7]] <= 1).all()
     np.testing.assert_allclose(np.corrcoef(risks.T), CORRELATION, atol=0.055)
     assert stress_market(m, [0, 0, 0, 0, 1, 1, 1, 1]) == m
-    assert stress_market(m, risks[0]).nss != m.nss
+    assert stress_market(m, risks[0], curve_stress="nss_legacy").nss != m.nss
+    assert stress_market(m, risks[0]).yield_rate(5) != m.yield_rate(5)
 
 
 @pytest.mark.parametrize("measure", ["P", "Q"])

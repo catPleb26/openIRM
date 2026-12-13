@@ -23,6 +23,10 @@ python tools/migration/compare_matlab.py SOURCE
 * `compare_matlab.py` compares AC0 and AC1 estimates against saved results
   for 2022-10-05.
 
+Both conditional migration checks explicitly select `nss_legacy` to
+preserve the original yield curve method. New Python experiments use
+[direct PCA](../../docs/CONFIGURATION.md#conditional-yield-curve-stress).
+
 The [native capital checks](../../docs/VALIDATION.md#reproduce) run separately
 with `python tools/validate_capital.py` and require only bundled data.
 

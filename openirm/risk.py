@@ -6,8 +6,14 @@ import numpy as np
 from scipy.optimize import minimize
 from scipy.special import log_ndtr, ndtr, ndtri, ndtri_exp, stdtr, stdtrit
 
-from .inputs import tables
 from .market import nss_basis
+from .pca import (
+    CURVE_STRESSES,
+    DEFAULT_CURVE_STRESS,
+    DEFAULT_FORWARD_DECAY_YEARS,
+    CurveShock,
+    stress_grid,
+)
 
 NAMES = (
     "yield_curve_pc1_risk_factor",
@@ -157,7 +163,21 @@ def fit_nss(tenors, yields, initial):
     return (*best.x[:4], *np.exp(best.x[4:]))
 
 
-def stress_market(market, risks, *, pca=None):
+def stress_market(
+    market,
+    risks,
+    *,
+    pca=None,
+    curve_stress=DEFAULT_CURVE_STRESS,
+    forward_decay_years=DEFAULT_FORWARD_DECAY_YEARS,
+):
+    """Stress the original market once, retaining its realized OU factors."""
+    if market.curve_shock is not None:
+        raise ValueError("Apply the yield stress to the original market")
+    if curve_stress not in CURVE_STRESSES:
+        raise ValueError(f"Unknown curve_stress {curve_stress}")
+    if not np.isfinite(forward_decay_years) or forward_decay_years <= 0:
+        raise ValueError("forward_decay_years must be finite and positive")
     pc1, pc2, pc3, vol, credit, mortality, lapse, mass = risks
     if (
         not np.isfinite(risks).all()
@@ -166,14 +186,17 @@ def stress_market(market, risks, *, pca=None):
         or not 0 <= mass <= 1
     ):
         raise ValueError("Invalid risk factors")
-    nss = market.nss
-    if pc1 or pc2 or pc3:
-        # The mean drops out when adding shocks to PCA scores.
-        if pca is None:
-            loadings = tables()[1]
-            tenors = np.arange(1, len(loadings) + 1) * 0.25
-        else:
-            loadings, tenors = pca.loadings, pca.tenors
-        yields = market.yield_rate(tenors) + loadings @ [pc1, pc2, pc3]
-        nss = fit_nss(tenors, yields, nss)
-    return replace(market, vola=market.vola + vol, nss=nss)
+    stressed = replace(market, vola=market.vola + vol)
+    scores = (pc1, pc2, pc3)
+    if not any(scores):
+        return stressed
+    if curve_stress == "pca_direct":
+        return replace(
+            stressed, curve_shock=CurveShock(scores, forward_decay_years, pca)
+        )
+    # Replicate the MATLAB search, including its implicit extrapolation.
+    tenors, loadings = stress_grid(pca)
+    if len(tenors) < 6:
+        raise ValueError("NSS stress fitting needs at least six tenors")
+    yields = market.yield_rate(tenors) + loadings @ scores
+    return replace(stressed, nss=fit_nss(tenors, yields, market.nss))
