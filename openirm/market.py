@@ -1,0 +1,222 @@
+"""G2++ term structure and generalized Black-Scholes stock, equations 1–10."""
+
+import csv
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+from scipy.linalg import expm
+
+from .inputs import DATA, calibration, parse_day
+
+
+def loading(a, t):
+    return -np.expm1(-a * np.asarray(t)) / a
+
+
+def nss_basis(t, tau1, tau2):
+    t = np.asarray(t, dtype=float)
+    u, v = t / tau1, t / tau2
+
+    def level(x):
+        return np.divide(-np.expm1(-x), x, out=np.ones_like(x), where=x != 0)
+
+    return np.stack(
+        (np.ones_like(t), level(u), level(u) - np.exp(-u), level(v) - np.exp(-v)),
+        axis=-1,
+    )
+
+
+@dataclass(frozen=True)
+class Market:
+    alpha_x: float
+    alpha_y: float
+    beta_x: float
+    beta_y: float
+    rho_xy: float
+    lambd_x: float
+    lambd_y: float
+    nss: tuple
+    drift: float
+    vola: float
+
+    @classmethod
+    def load(cls, day, folder=DATA):
+        day = parse_day(day)
+        folder = Path(folder)
+        rates = calibration(folder / "EIOPA_calibrations_simulation_functions.csv", day)
+        curve = calibration(folder / "filtered_NSS_EIOPA_simulation_functions.csv", day)
+        with (folder / "stock_params.csv").open(encoding="utf-8-sig") as f:
+            stock = next(csv.DictReader(f))
+        keys = ("beta0", "beta1", "beta2", "beta3", "tau1", "tau2")
+        return cls(
+            **rates,
+            nss=tuple(curve[k] for k in keys),
+            drift=float(stock["drift"]),
+            vola=float(stock["vola"]),
+        )
+
+    def __post_init__(self):
+        if (
+            min(self.alpha_x, self.alpha_y, *self.nss[4:]) <= 0
+            or min(self.beta_x, self.beta_y, self.vola) < 0
+            or abs(self.rho_xy) > 1
+        ):
+            raise ValueError(
+                "Invalid mean reversion, NSS times, volatility or correlation"
+            )
+
+    def yield_rate(self, t):
+        return nss_basis(t, *self.nss[4:]) @ self.nss[:4] / 100
+
+    def expectations(self, t, measure="Q"):
+        """Return E[r(t)] and E[log(S(t)/S(0))] for zero initial OU factors."""
+        if measure not in ("P", "Q"):
+            raise ValueError("Expected P or Q")
+        t = np.asarray(t, dtype=float)
+        rate = self.shift(t)
+        log_return = self.integrated_shift(t) - 0.5 * self.vola**2 * t
+        if measure == "P":
+            log_return += self.drift * t
+            for speed, level in (
+                (self.alpha_x, self.lambd_x),
+                (self.alpha_y, self.lambd_y),
+            ):
+                rate += level * speed * loading(speed, t)
+                log_return += level * (t - loading(speed, t))
+        return rate, log_return
+
+    def shift(self, t):
+        b0, b1, b2, b3, t1, t2 = self.nss
+        u, v = np.asarray(t) / t1, np.asarray(t) / t2
+        forward = (b0 + (b1 + b2 * u) * np.exp(-u) + b3 * v * np.exp(-v)) / 100
+        x = self.beta_x * loading(self.alpha_x, t)
+        y = self.beta_y * loading(self.alpha_y, t)
+        return forward + 0.5 * (x * x + y * y) + self.rho_xy * x * y
+
+    def variance(self, t):
+        """Conditional variance of the integrated rate over a tenor t (eq. 5)."""
+        a, b = self.alpha_x, self.alpha_y
+        x, y = self.beta_x / a, self.beta_y / b
+        ca, cb = loading(a, t), loading(b, t)
+        return (
+            x * x * (t - 2 * ca + loading(2 * a, t))
+            + y * y * (t - 2 * cb + loading(2 * b, t))
+            + 2 * self.rho_xy * x * y * (t - ca - cb + loading(a + b, t))
+        )
+
+    def integrated_shift(self, t):
+        return self.yield_rate(t) * t + 0.5 * self.variance(t)
+
+    def log_base(self, t, tenor):
+        return (
+            self.integrated_shift(t)
+            - self.integrated_shift(t + tenor)
+            + 0.5 * self.variance(tenor)
+        )
+
+    def bond(self, t, tenor, x=0.0, y=0.0):
+        """Price at absolute time t, with remaining tenor in years."""
+        return np.exp(
+            self.log_base(t, tenor)
+            - loading(self.alpha_x, tenor) * x
+            - loading(self.alpha_y, tenor) * y
+        )
+
+    def covariance(self, dt):
+        """OU endpoint innovations and their summed integral.
+
+        Van Loan's block exponential integrates the covariance kernel without
+        subtracting almost equal exponentials for short steps.
+        """
+        a, b = self.alpha_x, self.alpha_y
+        x, y = self.beta_x, self.beta_y
+        c = self.rho_xy * x * y
+        drift = np.array([[-a, 0, 0], [0, -b, 0], [1, 1, 0]])
+        diffusion = np.array([[x * x, c, 0], [c, y * y, 0], [0, 0, 0]])
+        block = np.block([[drift, diffusion], [np.zeros((3, 3)), -drift.T]])
+        transition = expm(block * dt)
+        sigma = transition[:3, 3:] @ transition[:3, :3].T
+        return (sigma + sigma.T) / 2
+
+
+@dataclass(frozen=True)
+class Prices:
+    x: np.ndarray
+    y: np.ndarray
+    stock: np.ndarray
+    bonds: np.ndarray  # shortest remaining maturity first, including newly issued
+    discount: np.ndarray
+    rate: np.ndarray
+
+
+def scenarios(
+    market,
+    rng,
+    n,
+    steps,
+    dt,
+    term,
+    *,
+    measure="Q",
+    scheme="exact",
+    start=0.0,
+    initial=(0.0, 0.0, 100.0),
+):
+    """Yield the initial state, then one vector of n states at each date."""
+    if scheme not in ("euler", "OUexact", "exact") or measure not in ("P", "Q"):
+        raise ValueError("Choose P or Q and euler, OUexact or exact")
+    m = market
+    a = np.array([m.alpha_x, m.alpha_y])
+    level = np.array([m.lambd_x, m.lambd_y]) if measure == "P" else np.zeros(2)
+    drift = m.drift if measure == "P" else 0.0
+    times = start + np.arange(steps + 1) * dt
+    tenors = np.arange(1, term + 1) * dt
+    shifts = m.shift(times)
+    det_int = np.diff(m.integrated_shift(times))
+    base = m.log_base(times[:, None], tenors)
+    weight = loading(a[:, None], tenors)
+    if scheme == "euler":
+        decay = 1 - a * dt
+        vol = np.array([m.beta_x, m.beta_y])
+        cov = dt * np.outer(vol, vol) * np.array([[1, m.rho_xy], [m.rho_xy, 1]])
+    else:
+        decay = np.exp(-a * dt)
+        cov = m.covariance(dt)
+        if scheme == "OUexact":
+            cov = cov[:2, :2]
+    # Some calibrations have perfectly anticorrelated drivers.
+    eig, vec = np.linalg.eigh(cov)
+    if eig.min() < -1e-12 * max(eig.max(), 1e-20):
+        raise ValueError("Indefinite market covariance")
+    root = vec * np.sqrt(np.maximum(0, eig))
+    integral_weight = loading(a, dt)
+    factors = np.tile(np.array(initial[:2], float), (n, 1))
+    stock = np.full(n, initial[2], float)
+    discount = np.ones(n)
+    rate = factors.sum(axis=1) + shifts[0]
+    for k in range(steps + 1):
+        if k:
+            z = rng.standard_normal((n, len(root) + 1))
+            shock = z[:, :-1] @ root.T
+            prev = factors
+            factors = level + (prev - level) * decay + shock[:, :2]
+            new_rate = factors.sum(axis=1) + shifts[k]
+            if scheme == "exact":
+                integral = (
+                    det_int[k - 1]
+                    + level.sum() * dt
+                    + (prev - level) @ integral_weight
+                    + shock[:, 2]
+                )
+            else:
+                integral = (rate + new_rate) * (dt / 2)
+            stock = stock * np.exp(
+                integral
+                + (drift - 0.5 * m.vola**2) * dt
+                + m.vola * np.sqrt(dt) * z[:, -1]
+            )
+            discount = discount * np.exp(-integral)
+            rate = new_rate
+        bonds = np.exp(base[k] - factors @ weight)
+        yield Prices(factors[:, 0], factors[:, 1], stock, bonds, discount, rate)

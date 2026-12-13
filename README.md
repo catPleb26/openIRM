@@ -1,0 +1,161 @@
+# openIRM for Python
+
+Simulate the balance sheet of an artificial life insurer, value available capital
+from two perspectives, and estimate the one-year Solvency Capital Requirement.
+This is a native NumPy/SciPy port of openIRM MATLAB 1.1.5, based on the
+[European Actuarial Journal paper](https://doi.org/10.1007/s13385-025-00435-6).
+
+This migration was done by Mark-Oliver Wolf and GPT-6.3 Astra High Thinking.
+Please remember to cite the [European Actuarial Journal paper](https://doi.org/10.1007/s13385-025-00435-6) if you used openIRM for your research.
+
+## Abstract
+
+We introduce `openIRM`, the Internal Risk Model of an artificial life insurer, designed to allow an easy benchmarking of nested simulation techniques for Solvency Capital Requirement (SCR) estimation under Solvency II and other actuarial methods. `openIRM` integrates an economic scenario generator and a cash flow projection model, enabling the computation of the available capital (basic own funds) through both the direct and indirect method. Leveraging a two-factor Gaussian model for stochastic short rates and a generalized Black-Scholes model for stock dynamics, the framework supports policyholder investments via guaranteed minimum-income benefit contracts. We extend the asset-liability management model by Diehl et al. (2022), and prove the theoretical convergence of the direct and indirect method under appropriate assumptions. Calibrated using interest rate caps from 2016 to the end of 2023, `openIRM` allows estimation of available capital distributions and SCR dynamics for each trading day in that range.
+
+## Start here
+
+Use Python 3.10 or later. From the repository root in an active virtual environment, run
+
+```sh
+python -m pip install -e ".[test]"
+python -m pytest -q
+python -m openirm --help
+```
+
+With uv, you can instead install using `uv pip install -e ".[test]"` in the
+active environment. On Windows, use `.venv\Scripts\python.exe` in place of
+`python` to select the local environment without activating it.
+
+For a first valuation, compare the two estimators using the same market paths.
+
+```python
+import numpy as np
+from openirm import Model
+
+model = Model.load("2022-10-15")
+values = model.at_zero().sample(8192, seed=42)
+d, i = values["direct"], values["indirect"]
+gap = d - i
+print("Direct and indirect means", d.mean(), i.mean())
+print("Paired standard error", gap.std(ddof=1) / np.sqrt(len(gap)))
+```
+
+The direct method values opening assets less discounted policyholder and bank
+cash flows. The indirect method values terminal free reserve and equity less
+discounted shareholder contributions. Under Theorem 5.8 these agree **in
+conditional expectation**. Individual paths can differ substantially. See
+[validation results](docs/VALIDATION.md) and the [correction log](docs/MIGRATION.md).
+
+Run `python tools/validate_capital.py` for the 16 date-based checks using
+only the bundled inputs. [GitHub Actions](.github/workflows/ci.yml) runs
+these checks and the test suite as independent jobs on every push and
+pull request. The [migration tools](tools/migration/README.md)
+cover conversion, archived MATLAB comparisons and nine additional stress cases.
+
+## Nested simulation
+
+```python
+from openirm import p_simulation, q_simulation, AC0_simulation, compute_SCR
+
+day = "2022-10-15"
+p = p_simulation(day, 5, seed=42, output_filename="example")
+ac1_files = q_simulation("both", p, n_inner=128, seed=42, n_workers=2)
+ac0_files = AC0_simulation(day, 512, "both", seed=42)
+
+# A separate in-memory run, with small counts to demonstrate the API.
+scr = compute_SCR(day, n_outer=5, n_inner=128, n_AC0=512)
+print(scr)
+```
+
+These counts are for trying the software. Five outer scenarios cannot resolve
+a 0.5% tail. For research, assess both outer sampling uncertainty and inner
+simulation error before interpreting the SCR.
+
+| Operation | What it computes | Return value |
+| --- | --- | --- |
+| `p_simulation` | One physical year with new business and eight correlated shocks | P CSV path |
+| `q_simulation` | Conditional risk-neutral runoff from each shocked year-one state | AC1 CSV path or pair |
+| `AC0_simulation` | Risk-neutral runoff from today's portfolio | AC0 CSV path or pair |
+| `compute_SCR` | Empirical 99.5% quantile of AC0 less discounted conditional AC1 | Dictionary keyed by method |
+| `generateData_openIRM` | P and Q batches for a text file of ISO dates, one per line | List of path triples |
+
+Select `"direct"`, `"indirect"` or `"both"`. With both, files are returned
+in direct, indirect order. Python returns `pathlib.Path` objects. Output goes
+to `results/` by default. Choose a directory with `output_path` and an
+optional filename stem with `output_filename`. Reusing a stem replaces files.
+
+Equivalent command-line examples are
+
+```sh
+python -m openirm p_simulation --trading-day 2022-10-15 --n-outer 5 --output-filename example
+python -m openirm q_simulation --ac-method both --p-sim-results-file results/example_risk_factors.csv --n-inner 128
+python -m openirm AC0_simulation --trading-day 2022-10-15 --n-outer 512 --ac-method both
+python -m openirm scr --trading-day 2022-10-15 --n-outer 5 --n-inner 128 --n-ac0 512
+```
+
+The CLI also accepts the MATLAB `INPUT_name value` syntax and
+`outer_simulation` and `inner_simulation` aliases.
+
+### CSV and restart behavior
+
+* AC files retain scenario metadata followed by `r1`, `r2`, …, one draw per
+  column. An optional P column named `n_inner`, `n_sim` or `anzsim_total`
+  overrides the Q count per row. Use at most one. Short rows have empty
+  trailing result cells. Each file must contain one valuation date.
+* Q saves completed rows every 25 scenarios and at completion. Use
+  `save_policy="every_row"`, `"periodic"` with `checkpoint_interval`, or
+  `"final_only"`. Files are replaced atomically. Checkpoints are snapshots,
+  with no automatic resume. To reproduce the same paths keep row order,
+  seed, model inputs and sample sizes fixed.
+* For a risk file created by MATLAB, pass `legacy_source` pointing to the
+  original directory containing `matlab_src`. This reads its matching
+  `cohorts_after_1y` snapshot via SciPy. Native P files instead carry
+  `projection_dt` and `technical_reserve_1y` for reconstruction and checks.
+  The legacy name `credit_default_rf` is accepted.
+* Set `market_inputs` to a directory with the same three files as the
+  [bundled market CSVs](openirm/data). Use the same calibration folder for
+  all stages. The bundle uses the distribution's top-level `market_inputs`.
+  Its separate, older `matlab_src/market_inputs` folder has different fits.
+
+### Model controls and audit
+
+* G2++ and a generalized Black-Scholes stock use exact joint sampling by
+  default. Set `discretization_scheme` to `"OUexact"` or `"euler"` for
+  comparisons. Both approximate the integrated rate. The default `dt=0.25`
+  can be changed to any reciprocal integer, with a matching P and Q grid.
+* The MATLAB input files specify three-year bonds, a 20% AC0 stock target
+  and 10% P and AC1 targets, with 65- and 70-year runoff horizons respectively.
+  The first-period mass-lapse retention replaces ordinary retention for
+  nonmaturing survivors. Base lapse applies in later periods.
+* Use `Model.load(day, Parameters(...))` to change policy and management
+  settings. Use `model.at_zero(target=...)` for the AC0 allocation. To
+  inspect one conditional valuation, use the common year-one portfolio.
+
+```python
+from openirm import Model, Parameters
+
+model = Model.load("2022-10-15", Parameters(dt=0.25))
+row = next(model.outer(1, seed=42))
+_, book = model.business()
+valuation = model.at_one(row, book)
+result = valuation.run(32, trace=True)
+print(abs(result.trace["balance_error"]).max())
+print(result.trace["reserve"][-1])
+```
+
+Trace arrays are indexed by period, then path. Use `sample` for larger
+valuations. It streams market dates in batches of up to 2,048 paths.
+The closed-book projection precomputes decrement-weighted initial wealth
+and premiums so it needs only two accumulation factors per path.
+Workers share input data and process separate batches or outer rows.
+
+The lower-level modules expose synthetic cohorts, the optional Vasicek
+research model and individual projection operations. MATLAB project files,
+runtime installers, archived experiments, plotting notebooks and previously
+generated result sets are outside the Python runtime. The Python package uses
+the published calibrations and does not recalibrate caps from raw quotes.
+
+## Attribution
+
+Based on openIRM by Mark-Oliver Wolf, Benedict Nikolaus Meyer, Philipp Mahler
+and Maximilian Diehl. Distributed under the [MIT license](LICENSE).

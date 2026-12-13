@@ -1,0 +1,80 @@
+# Validation results
+
+The migration was tested with CPython 3.12 and 3.14 on Windows using NumPy
+2.5.5 and SciPy 1.18.1. The final Python 3.14 run passed 26 tests. A wheel
+installation loaded all 2,676 dates and ran a nested simulation from an
+isolated import directory. All 89 calibration dates completed a smoke test
+of AC0, P and conditional AC1. The three schemes were also exercised with
+annual, half-yearly, tenth-year and monthly steps on 2022-10-15.
+
+## What is checked
+
+| Paper result | Evidence |
+| --- | --- |
+| Equations 2–10 | Initial curve fit, integrated variance, physical drift, mean short rate and log return, and conditional discounted stock and bond values |
+| Proposition 1 | Guaranteed, bonus and total reserve recursions using independently aggregated exits |
+| Theorem 2.1 and equation 37 | Assets equal technical reserve plus free reserve, equity and debt. Own funds change by surplus plus capital injections |
+| Remark 5.3 | Discounted bank flows recover opening debt in expectation. A deterministic refinancing example also matches the closed-form direct and indirect values |
+| Corollary 5.5 | Surplus plus benefits equals opening reserve less closing reserve plus premium and net market gains |
+| Corollary 5.7 | Analytical one-step bond expectation and empirical martingale checks for stock, bonds and a dynamically rebalanced portfolio |
+| Theorem 5.8 | Full runoff, pathwise reconciliation of the two PVs through discounted trading gains, and paired comparisons of conditional means |
+| Equations 73–74 | A known empirical loss distribution distinguishes the 99.5% quantile from the old tail choice |
+
+Each projection independently computes assets and liabilities. At each step
+the absolute imbalance must be at most 1e-10 times the larger of opening
+assets, current assets plus debt, and one unit. The direct and indirect PVs
+are computed independently. Neither is used to set or correct the other.
+
+## Available capital
+
+The table shows means in billions of model currency units. Each AC0 run and
+each AC1 run uses 8,192 Q paths, seed 42, exact sampling and quarterly steps.
+AC1 conditions on one P state per date, the result of `next(model.outer(1))`.
+It is not the mean over the outer distribution. The z columns divide the
+mean paired difference (direct minus indirect) by its sample standard error.
+
+| Date | AC0 direct | AC0 indirect | z | AC1 direct | AC1 indirect | z |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2016-10-15 | 2.8922 | 2.8401 | 0.477 | 1.2578 | 1.2479 | 0.247 |
+| 2017-10-15 | 4.6766 | 4.6582 | 0.163 | 4.3498 | 4.3692 | −0.450 |
+| 2018-10-15 | 4.8340 | 4.8057 | 0.254 | 4.5028 | 4.4763 | 0.435 |
+| 2019-10-15 | 3.7009 | 3.8550 | −1.355 | 2.6729 | 2.6537 | 0.412 |
+| 2020-10-15 | 4.6040 | 4.4679 | 1.154 | 1.6393 | 1.5995 | 0.790 |
+| 2021-10-15 | 6.0990 | 6.0291 | 0.568 | 0.2294 | 0.2613 | −1.419 |
+| 2022-10-15 | 6.7037 | 6.6812 | 0.183 | 8.4819 | 8.6226 | −1.576 |
+| 2023-10-15 | 8.0125 | 7.9086 | 0.809 | 8.0512 | 8.0240 | 0.074 |
+
+Nine additional checks used the MATLAB 2020-01-03 baseline and eight
+single-factor stress files with 4,096 Q paths each. The largest absolute
+z across all 25 comparisons was **1.576**. The regression threshold is
+four standard errors. These finite samples support the conditional equality
+under the tested assumptions. They cannot establish it for every possible
+calibration or quantify the uncertainty of a production SCR estimate.
+
+## Source comparisons
+
+* All seven consumed portfolio fields and both maturity baskets matched
+  the MATLAB arrays exactly on every date. Opening bond values matched
+  the balance sheet at relative tolerance 1e-12.
+* The archived MATLAB example for 2022-10-05 provides 100 draws per
+  estimate. The Python comparison uses 2,048 draws at time zero and 1,024
+  draws for each of the ten saved P states. Across both methods and all
+  11 states, the largest difference was 2.436 combined standard errors.
+  This comparison uses the square root of the sum of the two estimated
+  mean variances, since the generators differ. It uses saved MATLAB
+  outputs. A live MATLAB installation was unavailable.
+
+## Reproduce
+
+After an editable install, run the tests and the 16 date-based comparisons
+from the repository root. Both use only the bundled inputs.
+
+```sh
+python -m pytest -q
+python tools/validate_capital.py
+```
+
+For the nine stress cases, input checks and archived output comparisons,
+follow the [migration tools guide](../tools/migration/README.md).
+A warning about reweighting inconsistent legacy ladders is expected for
+the hand-edited stress inputs. See [migration notes](MIGRATION.md).
