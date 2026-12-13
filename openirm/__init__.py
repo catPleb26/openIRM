@@ -1,0 +1,1 @@
+"""openIRM life insurer model."""
