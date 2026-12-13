@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from .bonds import BondLadder
 from .contracts import cohort_values
 from .diagnostics import Audit, Diagnostics
 from .reporting import trace_fields
@@ -157,9 +158,10 @@ def project(
             balance.equity,
         )
     )
-    held, issued = (np.tile(v, (n, 1)) for v in (balance.bonds, balance.issued))
-    assets = stock + cash + (held * prev.bonds[:, :-1]).sum(axis=1)
-    loans = bridge + (issued * prev.bonds[:, :-1]).sum(axis=1)
+    held = BondLadder(balance.bonds, n)
+    issued = BondLadder(balance.issued, n)
+    assets = stock + cash + held.value(prev.bonds)
+    loans = bridge + issued.value(prev.bonds)
     reserve = np.full(n, book.reserve)
     scale = np.maximum(1.0, assets)
     if np.any(np.abs(assets - reserve - free - equity - loans) > 1e-10 * scale):
@@ -210,14 +212,10 @@ def project(
         issue = new_loan / prev.bonds[:, -1]
         if outer:
             purchases[:, k], issues[:, k] = buy, issue
-        held = np.column_stack((held, buy))
-        issued = np.column_stack((issued, issue))
-        redeemed, repayment = held[:, 0], issued[:, 0]
-        held, issued = held[:, 1:], issued[:, 1:]
-
-        # Mark survivors to market and settle expiring positions at par.
-        bond_value = (held * end.bonds[:, :-1]).sum(axis=1)
-        debt_value = (issued * end.bonds[:, :-1]).sum(axis=1)
+        redeemed = held.roll(buy)
+        repayment = issued.roll(issue)
+        bond_value = held.value(end.bonds)
+        debt_value = issued.value(end.bonds)
         stock_end = stock_plus * (end.stock / prev.stock)
         market_gain = stock_end + bond_value + redeemed - invested
         debt_gain = debt_value + repayment - (loans - bridge + new_loan)
@@ -320,12 +318,12 @@ def project(
                 )
                 if ladders:
                     quantities = {
-                        "bond_price": end.bonds,
-                        "held_face": held,
-                        "issued_face": issued,
+                        "bond_price": end.bonds.T,
+                        "held_face": held.columns,
+                        "issued_face": issued.columns,
                     }
                     for name, (key, index) in ladders.items():
-                        values[name] = quantities[key][:, index]
+                        values[name] = quantities[key][index]
                 for key in fields:
                     record(key, values[key])
             if len(cohorts):
@@ -355,7 +353,9 @@ def project(
         # Only outstanding issued bonds still need to be settled.
         direct -= prev.discount * debt_value
     indirect = prev.discount * (free + equity) - costs if costs is not None else None
-    closing = Balance(stock, cash, held, issued, bridge, free, equity)
+    closing = Balance(
+        stock, cash, held.closing(), issued.closing(), bridge, free, equity
+    )
     return Projection(
         direct if method != "indirect" else None,
         indirect if method != "direct" else None,
