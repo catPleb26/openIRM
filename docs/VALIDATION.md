@@ -17,6 +17,24 @@ comparisons below, nine MATLAB stress cases and 22 archived estimates
 passed again. The largest absolute paired statistic was 1.576 across the
 16 dates and stages, below the four-standard-error threshold.
 
+## Simulation diagnostics
+
+All 70 tests passed on CPython 3.14, including the 59 pre-existing tests.
+The [diagnostics tests](../tests/test_diagnostics.py) reconstruct the
+discounted bank and trading flows independently, reconcile the stock
+trades and bond ladder, and sum selected cohort accounts back to the
+portfolio. They check means and standard errors with unequal batches of
+2,048 and three paths and verify the same capital samples with and without
+reporting. Additional tests cover file output, ordered callbacks and errors.
+
+Both capital validators now call `assert_identities()` for the
+[scaled pathwise checks](DIAGNOSTICS.md#interpret-the-mathematical-checks).
+They independently recompute the mean and standard error of paired differences
+from the capital samples and compare both with the online estimates.
+The 16 date-based runs and nine stress cases passed again, as did the 22
+archived MATLAB comparisons. The largest absolute paired statistic in the
+date-based runs remained 1.576.
+
 ## What is checked
 
 | Paper result | Evidence |

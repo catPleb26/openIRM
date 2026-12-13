@@ -138,6 +138,29 @@ The default SCR run writes no files.
   See [markets and shocks](docs/CONFIGURATION.md#markets-and-shocks) for
   file selection and numerical limitations.
 
+### Simulation diagnostics
+
+Use [simulation diagnostics](docs/DIAGNOSTICS.md) to trace selected market
+prices, investments, policyholder accounts and balance-sheet values.
+For a first check of the deterministic identities and the paired capital
+gap, run
+
+```python
+from openirm import Model
+
+result = Model.load("2022-10-15").at_zero().run(
+    256, diagnostics=True, trace="assets,equity,rate", mean_only=True,
+)
+result.diagnostics.assert_identities()
+print(result.diagnostics.estimates["capital_gap"].to_dict())
+print(result.trace["equity"][-1])
+```
+
+All four CLI commands accept `--trace`, `--cohorts`, `--mean-only`,
+`--diagnostics`, `--progress` and `--log-file`. Reporting is off by default.
+Use `Reporting` for file-based runs and `Analysis` to collect statistics
+across batches in memory.
+
 ### Model controls and audit
 
 * G2++ and a generalized Black-Scholes stock use exact joint sampling by
