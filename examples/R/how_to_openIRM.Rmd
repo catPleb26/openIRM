@@ -1,0 +1,147 @@
+---
+title: "How to use openIRM from R"
+author: "Adapted from Mark-Oliver Wolf's R example of 24 April 2025"
+output: html_document
+---
+
+How much capital does a life insurer have today, and how might that change
+in one year? This example follows the nested simulation in the
+[openIRM paper by Wolf et al. (2025)](https://doi.org/10.1007/s13385-025-00435-6).
+R calls the Python package through its command-line interface, then reads
+the results into data frames. The calculations below use only base R.
+
+## Select Python and set the sample sizes
+
+Knit this document or run the chunks in order. If you have several Python
+installations, set the environment variable `OPENIRM_PYTHON` to the full
+path of the Python executable with `openirm` installed. Otherwise the
+example looks for the repository's `.venv` and then Python on your PATH.
+
+```{r settings}
+python <- Sys.getenv("OPENIRM_PYTHON")
+if (!nzchar(python)) {
+  executable <- if (.Platform$OS.type == "windows") "Scripts/python.exe" else "bin/python"
+  candidates <- c(file.path(c(".", "../.."), ".venv", executable),
+                  Sys.which(c("python", "python3")))
+  python <- candidates[file.exists(candidates)][1]
+}
+if (is.na(python) || !file.exists(python)) {
+  stop("Set OPENIRM_PYTHON to the Python executable with openirm installed.")
+}
+# Windows needs the full path here. On Unix keep the virtual environment symlink.
+if (.Platform$OS.type == "windows") python <- normalizePath(python)
+
+trading_day <- "2022-10-15"
+n_outer <- 10
+n_inner <- 100
+n_ac0 <- 100
+seed <- 42
+curve_stress <- "pca_direct"
+output_path <- "results"
+```
+
+The Python command returns one CSV path per line. This helper quotes the
+arguments so that directories can contain spaces. Each call creates fresh
+files in `results` under the current working directory.
+
+```{r interface}
+openirm <- function(stage, ...) {
+  args <- c("-m", "openirm", stage, ..., "--seed", seed, "--output-path", output_path)
+  paths <- system2(python, shQuote(args), stdout = TRUE)
+  if (!is.null(attr(paths, "status")) || !length(paths) || !all(file.exists(paths))) {
+    stop("Check the openIRM command and Python environment for ", stage)
+  }
+  paths
+}
+```
+
+## 1. Simulate one physical year under P
+
+Each row holds a year-end state, including investment decisions and risk
+factor shocks. Keep its `scenario_id` when selecting rows for a later
+valuation. The default uses direct PCA curve stresses. To try the paper's
+original curve fit, set `curve_stress` to `"nss_legacy"` above and rerun
+the document.
+
+```{r physical}
+p_output <- openirm(
+  "p_simulation", "--trading-day", trading_day, "--n-outer", n_outer,
+  "--curve-stress", curve_stress
+)
+scenarios <- read.csv(p_output)
+data.frame(
+  scenario = scenarios$scenario_id,
+  first_curve_shock = scenarios$yield_curve_pc1_risk_factor,
+  year_end_stock_index = scenarios$initial_s
+)
+```
+
+## 2. Value the year-end states under Q
+
+For each P row, simulate 100 risk-neutral paths until the existing
+contracts run off. Q inherits the settings saved in the P file.
+With `"both"`, the two CSV paths are returned in direct, indirect order.
+Each file has ten rows. The columns `r1` through `r100` contain the
+individual AC1 draws for that row.
+
+```{r conditional}
+q_output <- openirm(
+  "q_simulation", "--p-sim-results-file", p_output, "--n-inner", n_inner,
+  "--ac-method", "both"
+)
+q_output
+```
+
+## 3. Value today's portfolio under Q
+
+AC0 starts from the opening balance sheet on the trading day. This
+command uses `--n-outer` for the number of Q draws from that one opening
+state. We call the count `n_ac0` to distinguish it from the ten physical
+scenarios.
+
+```{r today}
+ac0_output <- openirm(
+  "AC0_simulation", "--trading-day", trading_day, "--n-outer", n_ac0,
+  "--ac-method", "both"
+)
+ac0_output
+```
+
+## 4. Compare the two estimates
+
+The direct method subtracts discounted policyholder and bank cash flows
+from opening assets. The indirect method discounts terminal free funds
+and equity and subtracts discounted contributions. Theorem 5.8 equates
+their conditional expectations. Individual paths can differ.
+
+Average each row separately. Since both estimators use the same paths,
+compute the standard error (SE) from the **paired differences**. All
+amounts below are in millions of model currency units.
+
+```{r paired}
+summarize_capital <- function(paths, count, states) {
+  direct <- read.csv(paths[1])
+  indirect <- read.csv(paths[2])
+  stopifnot(nrow(direct) == length(states), nrow(indirect) == length(states))
+  if ("scenario_id" %in% names(direct)) {
+    stopifnot(identical(direct$scenario_id, states),
+              identical(indirect$scenario_id, states))
+  }
+  draws <- paste0("r", seq_len(count))
+  d <- as.matrix(direct[draws]) / 1e6
+  i <- as.matrix(indirect[draws]) / 1e6
+  gap <- d - i
+  data.frame(state = states, direct = rowMeans(d), indirect = rowMeans(i),
+             gap = rowMeans(gap), paired_se = apply(gap, 1, sd) / sqrt(count))
+}
+
+today <- summarize_capital(ac0_output, n_ac0, "Today")
+year_end <- summarize_capital(q_output, n_inner, scenarios$scenario_id)
+rbind(today, year_end)
+```
+
+Each AC1 row is conditional on a different physical state. A large paired
+SE indicates that more inner paths may be useful for that state. Ten
+outer states are far too few to estimate the 99.5% loss quantile reliably.
+For a larger nested study, see the `scr` command in the
+[simulation guide](https://github.com/catPleb26/openIRM#command-line-examples).
