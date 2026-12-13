@@ -4,6 +4,7 @@ import csv
 import json
 import tempfile
 from contextlib import ExitStack, contextmanager
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
@@ -11,7 +12,10 @@ import numpy as np
 
 from .config import load_parameters
 from .inputs import DATA, parse_day
+from .reporting import Analysis, Reporting
 from .simulation import Model, ordered_map, positive_int
+
+_NO_REPORTS = Reporting()
 
 
 def _methods(method):
@@ -66,21 +70,29 @@ def p_simulation(
     dt=None,
     parameters=None,
     market_inputs=DATA,
+    reporting=_NO_REPORTS,
 ):
     """Project one physical year and save sufficient state for q_simulation."""
     p = load_parameters(parameters, stage="p", dt=dt)
     model = Model.load(trading_day, p, market_inputs)
     prefix = _prefix(output_path, output_filename, f"{model.day}_P")
+    analysis = Analysis(reporting)
     path = Path(f"{prefix}_risk_factors.csv")
     with _atomic_csv(path) as writer:
         for i, row in enumerate(
             model.outer(
-                n_outer, seed=seed, scheme=discretization_scheme, workers=n_workers
+                n_outer,
+                seed=seed,
+                scheme=discretization_scheme,
+                workers=n_workers,
+                analysis=analysis,
             )
         ):
             if i == 0:
                 writer.writerow(row)
             writer.writerow(row.values())
+    if reporting.saves_files:
+        analysis.save(prefix, "P", model.day, p.dt, discretization_scheme)
     return path
 
 
@@ -97,19 +109,24 @@ def AC0_simulation(
     dt=None,
     parameters=None,
     market_inputs=DATA,
+    reporting=_NO_REPORTS,
 ):
     """Value today's in-force business and write one row of Q realizations."""
     methods = _methods(AC_method)
     p = load_parameters(parameters, stage="ac0", dt=dt)
     model = Model.load(trading_day, p, market_inputs)
+    analysis = Analysis(reporting)
     result = model.at_zero().sample(
         n_outer,
+        analysis=analysis,
         seed=seed,
         workers=n_workers,
         method=AC_method,
         scheme=discretization_scheme,
     )
     prefix = _prefix(output_path, output_filename, f"{model.day}_AC0")
+    if reporting.saves_files:
+        analysis.save(prefix, "AC0", model.day, p.dt, discretization_scheme)
     row = {"calib_date": model.day.isoformat(), **model.ratios}
     return _save(prefix, methods, [row], [result], n_outer)
 
@@ -147,6 +164,16 @@ def _read_rows(path, n_inner):
     return rows
 
 
+def _conditional(model, book, row, j, size, reporting, **options):
+    # The coordinator reports completed rows in order. Never call user
+    # callbacks from the worker or mix statistics across conditional laws.
+    analysis = (
+        Analysis(replace(reporting, progress=None)) if reporting.saves_files else None
+    )
+    samples = model.at_one(row, book).sample(size, row=j, analysis=analysis, **options)
+    return samples, analysis
+
+
 def q_simulation(
     AC_method,
     p_sim_results_file,
@@ -162,6 +189,7 @@ def q_simulation(
     dt=None,
     parameters=None,
     market_inputs=DATA,
+    reporting=_NO_REPORTS,
     legacy_source=None,
 ):
     """Revalue each shocked P state. A count column overrides n_inner."""
@@ -200,17 +228,26 @@ def q_simulation(
 
     def simulate(item):
         j, row = item
-        valuation = model.at_one(row, book)
-        return valuation.sample(
+        return _conditional(
+            model,
+            book,
+            row,
+            j,
             row["anzsim_total"],
+            reporting,
             method=AC_method,
             seed=seed,
             scheme=discretization_scheme,
-            row=j,
         )
 
     results = []
-    for result in ordered_map(simulate, enumerate(rows), n_workers):
+    completed = ordered_map(simulate, enumerate(rows), n_workers)
+    for result, analysis in reporting.track(completed, "AC1", model.day, len(rows)):
+        if analysis:
+            j = len(results)
+            analysis.save(
+                f"{prefix}_row{j}", "AC1", model.day, p.dt, discretization_scheme, j
+            )
         results.append(result)
         done = len(results)
         if (
@@ -242,6 +279,7 @@ def generateData_openIRM(
     dt=None,
     parameters=None,
     market_inputs=DATA,
+    reporting=_NO_REPORTS,
 ):
     """Run P and both Q methods for each non-comment date in the input file."""
     root = Path(results_path)
@@ -257,6 +295,7 @@ def generateData_openIRM(
         "seed": seed,
         "parameters": load_parameters(parameters, stage="p", dt=dt),
         "market_inputs": market_inputs,
+        "reporting": reporting,
         "discretization_scheme": discretization_scheme,
     }
     files = []
@@ -286,32 +325,43 @@ def compute_SCR(
     dt=None,
     parameters=None,
     market_inputs=DATA,
+    reporting=_NO_REPORTS,
     output_path=None,
     output_filename=None,
 ):
     """Compute nested SCR. Supply output_path to save P, AC0 and AC1 draws."""
-    if output_filename and output_path is None:
+    if (output_filename or reporting.saves_files) and output_path is None:
         raise ValueError("Supply output_path to save SCR simulation files")
     methods = _methods(AC_method)
     positive_int(n_inner)
     p = load_parameters(parameters, stage="scr", dt=dt)
     model = Model.load(trading_day, p, market_inputs)
     options = {"method": AC_method, "seed": seed, "scheme": discretization_scheme}
-    initial = model.at_zero().sample(n_AC0, workers=n_workers, **options)
+    zero = Analysis(reporting)
+    physical = Analysis(reporting)
+    initial = model.at_zero().sample(n_AC0, workers=n_workers, analysis=zero, **options)
     book = model.business()[1]
 
     def conditional(item):
         j, row = item
-        samples = model.at_one(row, book).sample(n_inner, row=j, **options)
+        samples, analysis = _conditional(
+            model, book, row, j, n_inner, reporting, **options
+        )
         if output_path is None:
-            return None, {k: v.mean() for k, v in samples.items()}
-        return row, samples
+            return None, {k: v.mean() for k, v in samples.items()}, None
+        return row, samples, analysis
 
-    rows = model.outer(n_outer, seed=seed, scheme=discretization_scheme)
+    rows = model.outer(
+        n_outer, seed=seed, scheme=discretization_scheme, analysis=physical
+    )
     means = []
     with ExitStack() as stack:
         if output_path is not None:
             prefix = _prefix(output_path, output_filename, f"{model.day}_SCR")
+            if reporting.saves_files:
+                zero.save(
+                    f"{prefix}_AC0", "AC0", model.day, p.dt, discretization_scheme
+                )
             metadata = {"calib_date": model.day.isoformat(), **model.ratios}
             _save(f"{prefix}_AC0", methods, [metadata], [initial], n_AC0)
             outer = stack.enter_context(_atomic_csv(Path(f"{prefix}_risk_factors.csv")))
@@ -319,7 +369,20 @@ def compute_SCR(
                 k: stack.enter_context(_atomic_csv(Path(f"{prefix}_AC1_{k}.csv")))
                 for k in methods
             }
-        for row, samples in ordered_map(conditional, enumerate(rows), n_workers):
+        completed = ordered_map(conditional, enumerate(rows), n_workers)
+        for row, samples, analysis in reporting.track(
+            completed, "AC1", model.day, n_outer
+        ):
+            if analysis:
+                j = len(means)
+                analysis.save(
+                    f"{prefix}_AC1_row{j}",
+                    "AC1",
+                    model.day,
+                    p.dt,
+                    discretization_scheme,
+                    j,
+                )
             if row is not None:
                 row["anzsim_total"] = n_inner
                 if not means:
@@ -331,6 +394,8 @@ def compute_SCR(
                     writer.writerow([*row.values(), *samples[k]])
                 samples = {k: v.mean() for k, v in samples.items()}
             means.append(samples)
+    if reporting.saves_files:
+        physical.save(f"{prefix}_P", "P", model.day, p.dt, discretization_scheme)
     return {
         k: scr_from_samples(initial[k], [r[k] for r in means], model.market.bond(0, 1))
         for k in methods

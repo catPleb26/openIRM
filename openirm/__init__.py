@@ -10,17 +10,24 @@ from .api import (
 )
 from .config import Parameters
 from .contracts import Portfolio, synthetic
+from .diagnostics import Diagnostics, Estimate
 from .inputs import trading_days
 from .market import Market
+from .reporting import TRACE_GROUPS, Analysis, Reporting, trace_fields
 from .risk import RiskParameters
 from .simulation import Model, Valuation
 
 __all__ = [
+    "TRACE_GROUPS",
     "AC0_simulation",
+    "Analysis",
+    "Diagnostics",
+    "Estimate",
     "Market",
     "Model",
     "Parameters",
     "Portfolio",
+    "Reporting",
     "RiskParameters",
     "Valuation",
     "compute_SCR",
@@ -29,5 +36,6 @@ __all__ = [
     "q_simulation",
     "scr_from_samples",
     "synthetic",
+    "trace_fields",
     "trading_days",
 ]

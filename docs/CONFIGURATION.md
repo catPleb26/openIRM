@@ -30,6 +30,10 @@ This writes `study_risk_factors.csv` and the direct and indirect
 `study_AC0_*.csv` and `study_AC1_*.csv`. Without `output_path`, SCR keeps the
 calculation in memory. Selecting one method saves only that method's draws.
 
+Use [simulation diagnostics](DIAGNOSTICS.md) for trajectory selection,
+mean balance sheets, identity checks and progress events. These are run
+options and are kept separate from the model parameter CSV.
+
 ## CSV rules and simulation stages
 
 A minimal file contains only the settings to change. This example uses a

@@ -39,7 +39,7 @@ def _ages(rng, n, mean, sd, low, high):
     return np.clip(mean + sd * ndtri(probabilities), low, high)
 
 
-def _merge(book):
+def _merge(book, *, return_groups=False):
     # A representative supplies ages. Weight accounts and premium by lives,
     # including zero initial accounts for entrants (eqs. 19 and 20).
     keys = np.stack((book.sex, np.floor(book.age), np.floor(book.exit_age)), axis=1)
@@ -50,7 +50,7 @@ def _merge(book):
     def average(values):
         return np.bincount(groups, weights=values * book.count) / counts
 
-    return Portfolio(
+    merged = Portfolio(
         book.sex[first],
         book.age[first],
         book.exit_age[first],
@@ -59,6 +59,7 @@ def _merge(book):
         average(book.bonus),
         average(book.premium),
     )
+    return (merged, groups) if return_groups else merged
 
 
 def synthetic(rng, n, p: Parameters, *, new=False):
@@ -115,12 +116,69 @@ class Flow:
     guaranteed: np.ndarray  # deaths, surrenders before haircut, maturities, survivors
     initial: np.ndarray
     recurring: np.ndarray
+    lives: float = 0.0
+    entrants: int = 0
+    cohorts: dict | None = None
 
 
-def outer_year(book, year, p, rng, growth):
+def cohort_indices(book, cohorts):
+    indices = tuple(cohorts)
+    if any(
+        isinstance(i, bool)
+        or not isinstance(i, (int, np.integer))
+        or not 0 <= i < len(book.count)
+        for i in indices
+    ) or len(set(indices)) != len(indices):
+        raise ValueError("Expected distinct zero-based opening cohort indices")
+    return np.asarray(indices, dtype=int)
+
+
+def cohort_values(indices, counts, guaranteed, total):
+    """Closing lives and per-survivor accounts, zero after the last exit."""
+    values = {}
+    for i, count, base, wealth in zip(indices, counts, guaranteed, total, strict=True):
+        prefix = f"cohort_{i}_"
+        values[prefix + "lives"] = count
+        values[prefix + "guaranteed"] = base if count else 0.0
+        values[prefix + "bonus"] = wealth - base if count else 0.0
+        values[prefix + "reserve"] = count * wealth
+    return values
+
+
+def runoff_cohorts(book, indices, year, p, shocks):
+    """Only track requested rows, using the same stressed decrements as runoff."""
+    mortality, lapse, mass = shocks
+    age = book.age[indices]
+    birth = np.floor(year - age).astype(int)
+    remaining = book.remaining(p)[indices]
+    count = book.count[indices]
+    guaranteed = book.guaranteed[indices]
+    initial = guaranteed + book.bonus[indices]
+    premium = book.premium[indices]
+    k = 0
+    while True:
+        count = decrements(
+            count,
+            book.sex[indices],
+            age + k * p.dt,
+            birth,
+            remaining - k,
+            p,
+            mortality,
+            lapse,
+            mass if k == 0 else None,
+        )[3]
+        guaranteed = (guaranteed + premium) * p.guaranteed_growth
+        yield count, guaranteed, initial, premium
+        k += 1
+
+
+def outer_year(book, year, p, rng, growth, *, cohorts=()):
     """Common year-one business. The rate is fixed before market paths diverge."""
     flows = []
     size = book.count.sum()
+    indices = cohort_indices(book, cohorts)
+    positions = indices.copy()
     for k in range(p.periods):
         n = 0
         if p.new_business:
@@ -132,19 +190,39 @@ def outer_year(book, year, p, rng, growth):
             n = rng.poisson(rate * size * 4 * p.dt)
         if n:
             entrants = synthetic(rng, n, p, new=True)
-            book = _merge(
+            book, groups = _merge(
                 Portfolio(
                     *(
                         np.concatenate((getattr(book, name), getattr(entrants, name)))
                         for name in vars(book)
                     )
-                )
+                ),
+                return_groups=True,
             )
+            # Track the representative pool even when entrants join it.
+            active = positions >= 0
+            positions[active] = groups[positions[active]]
         remaining = book.remaining(p)
         birth = np.floor(year + k * p.dt - book.age).astype(int)
         counts = decrements(book.count, book.sex, book.age, birth, remaining, p)
         guaranteed = (book.guaranteed + book.premium) * p.guaranteed_growth
         total = (book.guaranteed + book.bonus + book.premium) * growth
+        live = counts[3] > 0
+        snapshot = None
+        if indices.size:
+            active = positions >= 0
+            current = positions[active]
+
+            selected = np.zeros((3, len(indices)))
+            selected[:, active] = (
+                counts[3, current],
+                guaranteed[current],
+                total[current],
+            )
+            snapshot = cohort_values(indices, *selected)
+            positions[active] = np.where(
+                live[current], np.cumsum(live)[current] - 1, -1
+            )
         # The outer year's values already include credited interest.
         flows.append(
             Flow(
@@ -152,9 +230,11 @@ def outer_year(book, year, p, rng, growth):
                 counts @ guaranteed,
                 counts @ total,
                 np.zeros(4),
+                counts[3].sum(),
+                n,
+                snapshot,
             )
         )
-        live = counts[3] > 0
         book = Portfolio(
             book.sex[live],
             book.age[live] + p.dt,
@@ -202,6 +282,7 @@ def runoff(book, year, p, years, *, mortality=1.0, lapse=1.0, mass=None):
                 counts @ guaranteed,
                 counts @ wealth,
                 counts @ book.premium,
+                counts[3].sum(),
             )
         )
         count = counts[3]
