@@ -102,6 +102,13 @@ offers independent research runs and a compatibility replay.
   each column's sign by its largest absolute loading before applying
   asymmetric shocks. Specify the last training date for backtests to
   avoid incorporating later observations.
+* Section 6.1 of the [paper](https://link.springer.com/article/10.1007/s13385-025-00435-6)
+  specifies a last PCA maturity of 25 years. MATLAB 1.1.5 uses
+  `0.25:0.25:27` in `apply_interest_rate_risk_factor.m`. The bundled
+  loadings have 108 rows. Keep all 108 for replication. Using 25 years
+  would remove eight maturities and require a separate PCA calibration.
+  The [optimization plan](OPTIMIZATION.md) discusses what happens beyond
+  the last maturity.
 
 * In `exact_joint_interest_sampling.m`, the P drift is volatility times lambda.
   Equation 2 and the Euler and OUexact routines use lambda as the long-run level.

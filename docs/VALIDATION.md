@@ -138,6 +138,90 @@ calibration or quantify the uncertainty of a production SCR estimate.
   mean variances, since the generators differ. It uses saved MATLAB
   outputs. A live MATLAB installation was unavailable.
 
+## Performance and curve stress pilots
+
+These are exploratory measurements for the [optimization plan](OPTIMIZATION.md).
+The process pool and curve variants ran in temporary scripts outside the
+package. Only the baseline is available in the current API.
+
+The pilot used revision `e6ea1f1` on Windows with a Ryzen AI 7 350
+(eight physical cores), CPython 3.14.7, NumPy 2.5.5 and SciPy 1.18.1.
+Unless specified, the trading day was 2022-10-15 with the bundled simulation
+inputs, seed 42, quarterly exact sampling, both capital estimates and no
+file output or tracing. This sample is too small to estimate a 99.5% loss
+quantile. Timings depend on hardware, date and sample counts.
+
+### Execution with unchanged model assumptions
+
+With the system BLAS defaults, 8,192 prepared AC0 paths took 1.26, 0.93
+and 1.26 seconds with one, two and four threads (medians of three).
+For 16 outer rows with 1,024 inner draws each, preparing and sampling AC1
+took 15.69, 17.80, 25.80 and 28.61 seconds with one, two, four and eight
+threads (one run each). The samples matched across worker counts.
+
+With one BLAS thread, a separate serial profile of those 16 AC1 rows
+took 16.95 seconds. Market stressing, dominated by NSS fitting, took
+12.78 seconds (75.4% of **conditional AC1**). Runoff preparation took
+0.78 seconds, sampling and projection 3.35 seconds and other work 0.04
+seconds. The fit ran 43 searches. All 16 first attempts passed the
+residual test. Eight missed the decay-time window, causing 27 retries
+and 80,026 of the 123,997 objective evaluations. Dropping those retries
+would have moved at least one 60-year yield by 49 basis points.
+
+The full SCR timing added 4,096 AC0 paths and the P simulation. Separate
+processes handled only AC1. The optimized basis reused intermediate
+values for positive maturities with the same optimizer and restart rule.
+
+| Full SCR configuration, one BLAS thread per process | Seconds | Speedup |
+| --- | ---: | ---: |
+| Current serial calculation | 16.95 | 1.00× |
+| Serial with optimized NSS basis | 11.93 | 1.42× |
+| Four processes including startup | 7.36 | 2.30× |
+| Four processes already running | 5.34 | 3.17× |
+| Four processes already running and optimized basis | 4.00 | 4.24× |
+
+Warm pool times are medians of three runs. Other rows are single timings
+from the same comparison. The direct and indirect SCR values each matched
+their serial counterparts exactly on this workload.
+
+### Changes to the stress model
+
+For a separate serial comparison, take the year-one book and the rows
+from `Model.load("2022-10-15").outer(16, seed=42)`. For each row, prepare
+the valuation and draw 1,024 paired paths. Use the same scenarios and
+random numbers for each method. The comparison used one BLAS thread.
+The [curve definitions](OPTIMIZATION.md#how-to-stress-the-curve) include
+the spline boundary condition and the long-end rule. The grid error is
+the median across rows of each curve's root mean squared difference from
+the 108 target zero yields, in basis points (bp).
+
+| Method | AC1 time, one run | Grid error | Median absolute 60-year yield difference from current |
+| --- | ---: | ---: | ---: |
+| Current NSS refit | 17.62 s | 0.79 bp | 0 bp |
+| Fixed NSS decay times, linear beta update | 4.48 s | 3.10 bp | 100.56 bp |
+| Direct PCA, forward shock decay time of 10 years | 3.90 s | < 0.000001 bp | 34.10 bp |
+
+The timings include scenario preparation and projection. The common
+loading transforms were built once before timing. In scenario 0, the
+current refit and direct PCA changed the 27-year yield by −65.6 and
+−67.9 bp respectively. At 60 years the changes were +353.0 and −32.8 bp.
+The latter maturity is outside the grid. Neither extrapolation is an
+observed market target.
+
+In a separate diagnostic run, direct PCA with a 10-year decay changed
+mean direct AC1 by a median absolute 147.8 million model currency units
+relative to the refit. Changing **only** the forward shock decay time
+from 5 to 20 years gave a median absolute change of 39.1 million.
+Scenario 6 had the largest such change, +501.6 million with a paired
+standard error of 8.2 million. This error measures inner sampling noise
+for one fixed outer scenario. It excludes outer sampling and model risk.
+
+All 80 valuations (16 scenarios across the refit, fixed decay times and
+three direct PCA variants) passed the pathwise identity checks with
+1,024 draws each. The largest absolute mean direct-minus-indirect gap was
+2.12 paired standard errors. These checks cover one date and do not
+establish which extrapolation is economically appropriate.
+
 ## Reproduce
 
 After an editable install, run the tests and the 16 date-based comparisons

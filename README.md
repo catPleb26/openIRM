@@ -237,6 +237,8 @@ valuations. It streams market dates in batches of up to 2,048 paths.
 The closed-book projection precomputes decrement-weighted initial wealth
 and premiums so it needs only two accumulation factors per path.
 Workers share input data and process separate batches or outer rows.
+The [optimization plan](docs/OPTIMIZATION.md) covers worker selection,
+curve fitting and proposed performance experiments.
 
 The lower-level modules expose synthetic cohorts, the optional Vasicek
 research model and individual projection operations. MATLAB project files,
