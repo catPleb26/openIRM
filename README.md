@@ -82,13 +82,14 @@ simulation error before interpreting the SCR.
 Select `"direct"`, `"indirect"` or `"both"`. With both, files are returned
 in direct, indirect order. Python returns `pathlib.Path` objects. Output goes
 to `results/` by default. Choose a directory with `output_path` and an
-optional filename stem with `output_filename`. Reusing a stem replaces files.
+optional filename stem with `output_filename`. Use a separate stem for each
+run. Reusing a completed stem can replace its files.
 
 Equivalent command-line examples are
 
 ```sh
 python -m openirm p_simulation --trading-day 2022-10-15 --n-outer 5 --output-filename example
-python -m openirm q_simulation --ac-method both --p-sim-results-file results/example_risk_factors.csv --n-inner 128
+python -m openirm q_simulation --ac-method both --p-sim-results-file results/example_risk_factors.csv --n-inner 128 --output-filename example_q
 python -m openirm AC0_simulation --trading-day 2022-10-15 --n-outer 512 --ac-method both
 python -m openirm scr --trading-day 2022-10-15 --n-outer 5 --n-inner 128 --n-ac0 512
 ```
@@ -118,15 +119,33 @@ The default SCR run writes no files.
 
 ### CSV and restart behavior
 
+File-based runs automatically checkpoint P and AC0 batches and each
+completed AC1 scenario. To continue an interrupted run, pass `resume=True`
+or `--resume` with the original output directory, stem and simulation settings.
+For example, after starting a named Q run, continue it with
+
+```sh
+python -m openirm q_simulation --p-sim-results-file results/example_risk_factors.csv --n-inner 128 --output-filename example_q --resume
+```
+
+A completed run verifies its saved outputs before returning them. See
+[recovery and reproducibility](docs/REPRODUCIBILITY.md) for a start-to-finish
+example, validation rules and the experiment metadata schema.
+
 * AC files retain scenario metadata followed by `r1`, `r2`, …, one draw per
   column. An optional P column named `n_inner`, `n_sim` or `anzsim_total`
   overrides the Q count per row. Use at most one. Short rows have empty
   trailing result cells. Each file must contain one valuation date.
 * Q saves completed rows every 25 scenarios and at completion. Use
   `save_policy="every_row"`, `"periodic"` with `checkpoint_interval`, or
-  `"final_only"`. Files are replaced atomically. Checkpoints are snapshots,
-  with no automatic resume. To reproduce the same paths keep row order,
-  seed, model inputs and sample sizes fixed.
+  `"final_only"`. This controls CSV publication. Recovery uses a separate
+  SQLite journal even with `"final_only"`.
+* P assigns a `scenario_id` that selects the Q random stream. Retain the
+  IDs to reproduce each scenario after filtering or reordering a P file
+  for a **new** Q run. Resume requires the original file unchanged.
+* Each file-based experiment produces `<stem>_metadata.json` with resolved
+  settings, input hashes, software versions and checksums of the results.
+  Use `openirm.load_metadata(path, verify_outputs=True)` to check a run.
 * For a risk file created by MATLAB, pass `legacy_source` pointing to the
   original directory containing `matlab_src`. This reads its matching
   `cohorts_after_1y` snapshot via SciPy. Native P files instead carry
