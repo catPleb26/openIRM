@@ -4,7 +4,7 @@ import argparse
 
 import numpy as np
 
-from openirm import Model
+from openirm import Analysis, Model
 
 
 def print_header():
@@ -14,10 +14,16 @@ def print_header():
 
 
 def check(valuation, n, label):
-    samples = valuation.sample(n)
+    analysis = Analysis()
+    samples = valuation.sample(n, analysis=analysis)
+    analysis.diagnostics.assert_identities()
     direct, indirect = samples["direct"], samples["indirect"]
     diff = direct - indirect
     se = diff.std(ddof=1) / np.sqrt(n)
+    paired = analysis.diagnostics.estimates["capital_gap"]
+    np.testing.assert_allclose(
+        [paired.mean, paired.se], [diff.mean(), se], rtol=1e-10, atol=1e-7
+    )
     print(
         f"{label:40} {valuation.day} {n:5} {direct.mean() / 1e9:9.4f} "
         f"{indirect.mean() / 1e9:9.4f} {se / 1e9:9.4f} {diff.mean() / se:7.3f}",

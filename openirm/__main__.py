@@ -1,10 +1,14 @@
 """Run openIRM from the command line."""
 
 import argparse
+import json
 import sys
+from contextlib import ExitStack
+from pathlib import Path
 
 from .api import AC0_simulation, compute_SCR, p_simulation, q_simulation
 from .config import read_config
+from .reporting import Reporting
 
 
 def main():
@@ -50,6 +54,29 @@ def main():
         cmd.add_argument(
             "--config", dest="parameters", help="Single-row model parameter CSV"
         )
+        cmd.add_argument(
+            "--trace",
+            help="Comma-separated fields or groups, e.g. balance_sheet,market",
+        )
+        cmd.add_argument(
+            "--cohorts", type=int, nargs="+", help="Zero-based opening cohort indices"
+        )
+        cmd.add_argument(
+            "--mean-only", action="store_true", help="Save only trajectory means"
+        )
+        cmd.add_argument(
+            "--diagnostics",
+            action="store_true",
+            help="Write mathematical checks to JSON",
+        )
+        cmd.add_argument(
+            "--progress",
+            action="store_true",
+            help="Stream JSON progress events to stderr",
+        )
+        cmd.add_argument(
+            "--log-file", help="Append progress events to a JSON Lines file"
+        )
         cmd.add_argument("--market-inputs", default=argparse.SUPPRESS)
         cmd.add_argument("--dt", type=float, default=argparse.SUPPRESS)
         cmd.add_argument(
@@ -83,7 +110,27 @@ def main():
             args["n_inner"] = (
                 int(config.get("anzsim_total", 1000)) if run == q_simulation else 1000
             )
-        result = run(**args)
+        with ExitStack() as stack:
+            outputs = [sys.stderr] if args.pop("progress") else []
+            log_file = args.pop("log_file")
+            if log_file:
+                Path(log_file).parent.mkdir(parents=True, exist_ok=True)
+                outputs.append(
+                    stack.enter_context(open(log_file, "a", encoding="utf-8"))
+                )
+
+            def log(event):
+                for stream in outputs:
+                    print(json.dumps(event), file=stream, flush=True)
+
+            reporting = Reporting(
+                trace=args.pop("trace") or False,
+                cohorts=args.pop("cohorts") or (),
+                mean_only=args.pop("mean_only"),
+                diagnostics=args.pop("diagnostics"),
+                progress=log if outputs else None,
+            )
+            result = run(**args, reporting=reporting)
     except (ValueError, KeyError, OSError) as exc:
         parser.error(str(exc))
     if isinstance(result, dict):

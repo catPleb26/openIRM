@@ -4,6 +4,10 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from .contracts import cohort_values
+from .diagnostics import Audit, Diagnostics
+from .reporting import trace_fields
+
 
 @dataclass(frozen=True)
 class Balance:
@@ -102,9 +106,28 @@ class Projection:
     purchases: np.ndarray | None
     issues: np.ndarray | None
     trace: dict | None
+    diagnostics: Diagnostics | None = None
 
 
-def project(balance, book, flows, paths, p, *, outer=False, method="both", trace=False):
+def _ratio(value, base):
+    return np.divide(value, base, out=np.zeros_like(base, dtype=float), where=base != 0)
+
+
+def project(
+    balance,
+    book,
+    flows,
+    paths,
+    p,
+    *,
+    outer=False,
+    method="both",
+    trace=False,
+    mean_only=False,
+    diagnostics=False,
+    cohorts=(),
+    cohort_history=None,
+):
     """Project one vectorized batch. Trace arrays have shape (periods, paths).
 
     Direct PV uses policyholder and explicit bank cash flows (eqs. 54–55).
@@ -112,6 +135,15 @@ def project(balance, book, flows, paths, p, *, outer=False, method="both", trace
     """
     if method not in ("direct", "indirect", "both"):
         raise ValueError("Expected direct, indirect or both")
+    fields = trace_fields(trace, p.term)
+    if mean_only and not fields and not len(cohorts):
+        raise ValueError("mean_only requires trace fields or cohorts")
+    ladders = {
+        name: (key, int(index) - 1)
+        for name in fields
+        for key, _, index in [name.rpartition("_")]
+        if index.isdigit()
+    }
     prev = next(paths)
     n = len(prev.stock)
     stock, cash, bridge, free, equity = (
@@ -131,13 +163,23 @@ def project(balance, book, flows, paths, p, *, outer=False, method="both", trace
     scale = np.maximum(1.0, assets)
     if np.any(np.abs(assets - reserve - free - equity - loans) > 1e-10 * scale):
         raise ValueError("Unbalanced opening positions")
-    direct = assets - bridge if not outer and method != "indirect" else None
-    costs = np.zeros(n) if not outer and method != "direct" else None
+    direct = (
+        assets - bridge if not outer and (diagnostics or method != "indirect") else None
+    )
+    costs = np.zeros(n) if not outer and (diagnostics or method != "direct") else None
     purchases = np.empty((n, len(flows))) if outer else None
     issues = np.empty_like(purchases) if outer else None
     cumulative = np.ones(n)
     annuity = np.zeros(n)
-    records = {} if trace else None
+    records = {} if fields or len(cohorts) else None
+    audit = Audit(book, balance, loans, p, outer) if diagnostics else None
+
+    def record(key, value):
+        if key not in records:
+            shape = (len(flows),) if mean_only else (len(flows), n)
+            records[key] = np.empty(shape)
+        records[key][k] = np.mean(value) if mean_only else value
+
     for k, (flow, end) in enumerate(zip(flows, paths, strict=True)):
         if k % p.periods == 0:
             growth = p.growth(free, reserve)
@@ -186,6 +228,7 @@ def project(balance, book, flows, paths, p, *, outer=False, method="both", trace
         due = benefits + repayment - redeemed
         saleable = (1 - p.pimin) * stock_end
         sold = np.minimum(np.maximum(due, 0.0), saleable)
+        stock_change = stock_plus - stock if records is not None else None
         stock = stock_end - sold
         cash = np.maximum(-due, 0.0) + injection
         bridge = np.maximum(due - saleable, 0.0)
@@ -202,7 +245,7 @@ def project(balance, book, flows, paths, p, *, outer=False, method="both", trace
             )
         if costs is not None:
             costs += end.discount * injection
-        if trace:
+        if records is not None or audit:
             values = {
                 "assets": next_assets,
                 "stock": stock,
@@ -236,8 +279,63 @@ def project(balance, book, flows, paths, p, *, outer=False, method="both", trace
                 "discount": end.discount,
                 "balance_error": error,
             }
-            for key, value in values.items():
-                records.setdefault(key, []).append(np.broadcast_to(value, (n,)))
+            if audit:
+                audit.step(values, prev.discount)
+            if fields:
+                bond_plus = invested - stock_plus
+                stock_gain = stock_end - stock_plus
+                bond_gain = bond_value + redeemed - bond_plus
+                values.update(
+                    own_funds=next_free + next_equity,
+                    gamma=_ratio(next_free, next_free + next_reserve),
+                    psi=_ratio(next_free + next_equity, next_assets),
+                    lives=flow.lives,
+                    entrants=flow.entrants,
+                    liquid=liquid - protected,
+                    restricted=invested - liquid + protected,
+                    bond_plus=bond_plus,
+                    allocation=_ratio(stock_plus, invested),
+                    shares_bought=np.maximum(stock_change, 0.0) / prev.stock,
+                    shares_sold=np.maximum(-stock_change, 0.0) / prev.stock
+                    + sold / end.stock,
+                    bonds_bought=buy,
+                    bonds_issued=issue,
+                    bond_purchase=liquid - stock_plus,
+                    redeemed=redeemed,
+                    discounted_gain=end.discount * (invested + market_gain)
+                    - prev.discount * invested,
+                    stock_gain=stock_gain,
+                    bond_gain=bond_gain,
+                    stock_return=end.stock / prev.stock - 1,
+                    bond_return=_ratio(bond_gain, bond_plus),
+                    portfolio_return=_ratio(market_gain, invested),
+                    x=end.x,
+                    y=end.y,
+                    rate=end.rate,
+                    stock_price=end.stock,
+                    integrated_rate=np.log(prev.discount / end.discount),
+                )
+                if ladders:
+                    quantities = {
+                        "bond_price": end.bonds,
+                        "held_face": held,
+                        "issued_face": issued,
+                    }
+                    for name, (key, index) in ladders.items():
+                        values[name] = quantities[key][:, index]
+                for key in fields:
+                    record(key, values[key])
+            if len(cohorts):
+                snapshot = flow.cohorts
+                if not outer:
+                    counts, base, initial, premium_per_life = next(cohort_history)
+                    wealth = (
+                        initial[:, None] * cumulative
+                        + premium_per_life[:, None] * annuity
+                    )
+                    snapshot = cohort_values(cohorts, counts, base, wealth)
+                for name, value in snapshot.items():
+                    record(name, value)
         prev, assets, loans, reserve, free, equity = (
             end,
             next_assets,
@@ -256,11 +354,12 @@ def project(balance, book, flows, paths, p, *, outer=False, method="both", trace
     indirect = prev.discount * (free + equity) - costs if costs is not None else None
     closing = Balance(stock, cash, held, issued, bridge, free, equity)
     return Projection(
-        direct,
-        indirect,
+        direct if method != "indirect" else None,
+        indirect if method != "direct" else None,
         closing,
         prev,
         purchases,
         issues,
-        {k: np.stack(v) for k, v in records.items()} if trace else None,
+        records,
+        audit.finish(direct, indirect, prev.discount, debt_value) if audit else None,
     )

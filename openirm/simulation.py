@@ -2,6 +2,7 @@
 
 import json
 import warnings
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import date
@@ -12,7 +13,14 @@ from scipy.io import loadmat
 
 from .alm import Balance, opening, project, revalue
 from .config import Parameters, load_parameters
-from .contracts import Portfolio, outer_year, runoff, synthetic
+from .contracts import (
+    Portfolio,
+    cohort_indices,
+    outer_year,
+    runoff,
+    runoff_cohorts,
+    synthetic,
+)
 from .inputs import DATA, historical, parse_day
 from .market import Market, scenarios
 from .risk import NAMES, sample_risks, stress_market
@@ -29,7 +37,15 @@ def ordered_map(fn, items, workers):
         yield from map(fn, items)
     else:
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            yield from pool.map(fn, items)
+            # Bound outstanding batches even on Python versions where map
+            # eagerly submits the entire input (including nested SCR rows).
+            pending = deque()
+            for item in items:
+                pending.append(pool.submit(fn, item))
+                if len(pending) >= workers:
+                    yield pending.popleft().result()
+            for future in pending:
+                yield future.result()
 
 
 def batches(n):
@@ -49,9 +65,21 @@ class Valuation:
     start: int = 0
     initial: tuple = (0.0, 0.0, 100.0)
     initial_contribution: float = 0.0
+    decrements: tuple = (1.0, 1.0, None)
 
     def run(
-        self, n, *, seed=42, scheme="exact", method="both", trace=False, row=0, batch=0
+        self,
+        n,
+        *,
+        seed=42,
+        scheme="exact",
+        method="both",
+        trace=False,
+        row=0,
+        batch=0,
+        diagnostics=False,
+        mean_only=False,
+        cohorts=(),
     ):
         """One Q batch. Set trace=True for the per-period audit arrays."""
         p = self.parameters
@@ -69,18 +97,45 @@ class Valuation:
             start=self.start,
             initial=self.initial,
         )
+        indices = cohort_indices(self.book, cohorts)
+        history = runoff_cohorts(
+            self.book, indices, self.day.year + self.start, p, self.decrements
+        )
         return project(
-            self.balance, self.book, self.flows, paths, p, method=method, trace=trace
+            self.balance,
+            self.book,
+            self.flows,
+            paths,
+            p,
+            method=method,
+            trace=trace,
+            mean_only=mean_only,
+            diagnostics=diagnostics,
+            cohorts=indices,
+            cohort_history=history,
         )
 
-    def sample(self, n, *, workers=1, method="both", **kwargs):
+    def sample(self, n, *, workers=1, method="both", analysis=None, **kwargs):
+        """Return capital samples and optionally populate an Analysis collector."""
+        if analysis is not None:
+            analysis.start()
+            kwargs.update(analysis.reporting.options())
+
         def simulate(spec):
             batch, size = spec
-            result = self.run(size, method=method, batch=batch, **kwargs)
-            return result.direct, result.indirect
+            return self.run(size, method=method, batch=batch, **kwargs), size
 
         results = ordered_map(simulate, batches(n), workers)
-        direct, indirect = zip(*results)
+        if analysis is not None:
+            results = analysis.reporting.track(
+                results, "AC1" if self.start else "AC0", self.day, n, batches=True
+            )
+        direct, indirect = [], []
+        for result, size in results:
+            if analysis is not None:
+                analysis.add(result, size)
+            direct.append(result.direct)
+            indirect.append(result.indirect)
         return {
             key: np.concatenate(values)
             for key, values in (("direct", direct), ("indirect", indirect))
@@ -136,7 +191,7 @@ class Model:
         flows = runoff(self.book, self.day.year, p, p.ac0_years)
         return Valuation(self.day, p, self.book, self.balance, self.market, flows)
 
-    def business(self):
+    def business(self, *, cohorts=()):
         p = self.parameters
         rng = np.random.default_rng([self.day.toordinal(), 0])
         return outer_year(
@@ -145,12 +200,17 @@ class Model:
             p,
             rng,
             p.growth(self.balance.free, self.book.reserve),
+            cohorts=cohorts,
         )
 
-    def outer(self, n, *, seed=42, scheme="exact", workers=1):
+    def outer(self, n, *, seed=42, scheme="exact", workers=1, analysis=None):
         """Yield one CSV-compatible row per P path, including the eight shocks."""
         p = self.parameters
-        flows, book = self.business()
+        options = {}
+        if analysis is not None:
+            analysis.start()
+            options = analysis.reporting.options()
+        flows, book = self.business(cohorts=options.get("cohorts", ()))
 
         def simulate(spec):
             batch, size = spec
@@ -165,7 +225,9 @@ class Model:
                 measure="P",
                 scheme=scheme,
             )
-            result = project(self.balance, self.book, flows, paths, p, outer=True)
+            result = project(
+                self.balance, self.book, flows, paths, p, outer=True, **options
+            )
             risks = sample_risks(
                 np.random.default_rng([seed, self.day.toordinal(), 1, batch]),
                 size,
@@ -179,7 +241,12 @@ class Model:
         encoded = json.dumps(settings, separators=(",", ":"))
         # Ratios alone cannot represent negative equity or an empty book.
         save_amounts = not p.contributions or reserve == 0
-        for result, risks in ordered_map(simulate, batches(n), workers):
+        results = ordered_map(simulate, batches(n), workers)
+        if analysis is not None:
+            results = analysis.reporting.track(results, "P", self.day, n, batches=True)
+        for result, risks in results:
+            if analysis is not None:
+                analysis.add(result, len(risks))
             end, b = result.prices, result.closing
             loans = b.bridge + (b.issued * end.bonds[:, :-1]).sum(axis=1)
             assets = b.stock + b.cash + (b.bonds * end.bonds[:, :-1]).sum(axis=1)
@@ -310,4 +377,15 @@ class Model:
             lapse=risks[6],
             mass=risks[7],
         )
-        return Valuation(self.day, p, book, state, stressed, flows, 1, initial, cost)
+        return Valuation(
+            self.day,
+            p,
+            book,
+            state,
+            stressed,
+            flows,
+            1,
+            initial,
+            cost,
+            tuple(risks[5:]),
+        )
