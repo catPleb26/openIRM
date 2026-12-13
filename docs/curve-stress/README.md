@@ -7,7 +7,7 @@ The [LaTeX source](curve-stress.tex) and data are included.
 
 ## Reproduce the comparison
 
-From the repository root in an [editable installation](../../README.md#start-here),
+From the repository root in an [editable installation](../../README.md#development-and-validation),
 use a fresh directory. In PowerShell, run
 
 ```powershell

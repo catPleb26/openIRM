@@ -1,7 +1,9 @@
 # Run openIRM from Python or R
 
-The original tutorials use two different dates. Both now run the native
-Python model with its bundled data. Neither needs MATLAB or its runtime.
+Both tutorials use the [openirm package on PyPI](https://pypi.org/project/openirm/)
+and its bundled data. Choose a tutorial below and use GitHub's **Download
+raw file** button to save it in a writable folder. You can run either file
+without cloning the repository or installing MATLAB.
 
 | Tutorial | Original author | Trading day | Interface |
 | --- | --- | --- | --- |
@@ -10,29 +12,33 @@ Python model with its bundled data. Neither needs MATLAB or its runtime.
 
 ## Install the model
 
-Use a Python 3.10+ virtual environment. For a checkout, run
-`python -m pip install -e .` or `uv pip install -e .` from the repository root.
-Once 2.0.0 is published, you can also download either tutorial above
-and run `python -m pip install "openirm==2.0.0"` without a checkout.
-Keep that environment selected when opening the tutorial. The commands
-below assume the repository layout. For a downloaded file, use its local
-path. Notebook and rendering tools are separate from the model.
+In a terminal, open the folder containing the downloaded file. Activate
+a Python 3.10+ virtual environment and run
+
+```sh
+python -m pip install openirm
+python -m openirm --version
+```
+
+For the exact 2.0.0 release, use `python -m pip install "openirm==2.0.0"`.
+If you already have a checkout, run the commands below from
+`examples/python` or `examples/R`, respectively.
 
 ## Python
 
 Open the notebook with a kernel from that environment and choose **Run All**.
-To start JupyterLab from the repository root, run
+To start JupyterLab in that environment, run
 
 ```sh
 python -m pip install jupyterlab
-python -m jupyterlab examples/python/how_to_openIRM.ipynb
+python -m jupyterlab how_to_openIRM.ipynb
 ```
 
 For a standalone HTML copy, use the same environment with `ipykernel`
 and `nbconvert` installed.
 
 ```sh
-python -m nbconvert --execute --to html examples/python/how_to_openIRM.ipynb
+python -m nbconvert --execute --to html how_to_openIRM.ipynb
 ```
 
 ## R
@@ -41,19 +47,27 @@ Open the R Markdown file in RStudio and run the chunks in order. The
 simulation and analysis chunks only use base R. For an HTML copy, install
 `rmarkdown` and use **Knit** with Pandoc available.
 
-The guide checks `OPENIRM_PYTHON` first, then a local `.venv` in the
-working directory or the repository root, then Python on the search
-path. If RStudio selects a different Python, run `python -c "import sys; print(sys.executable)"`
-in the activated terminal. In R, set `Sys.setenv(OPENIRM_PYTHON = "/full/path/to/python")`
-to that executable before running the chunks. On Windows, forward slashes
-work in R strings. On Unix, keep the path inside the virtual environment.
+To use the same Python installation in RStudio, run the following in
+the terminal where you installed openIRM.
 
-Alternatively, from the repository root with `knitr` installed and
+```sh
+python -c "import sys; print(sys.executable)"
+```
+
+Copy the printed path into the R console command below before running the
+chunks. On Windows, use forward slashes in R strings. On Unix, keep the
+path inside the virtual environment.
+
+```r
+Sys.setenv(OPENIRM_PYTHON = "/full/path/to/python")
+```
+
+Alternatively, from the tutorial folder with `knitr` installed and
 `Rscript` and Pandoc on the search path, run
 
 ```sh
-Rscript -e "knitr::opts_chunk[['set']](error=FALSE); knitr::knit('examples/R/how_to_openIRM.Rmd', output='examples/R/how_to_openIRM.md')"
-pandoc --standalone examples/R/how_to_openIRM.md -o examples/R/how_to_openIRM.html
+Rscript -e "knitr::opts_chunk[['set']](error=FALSE); knitr::knit('how_to_openIRM.Rmd')"
+pandoc --standalone how_to_openIRM.md -o how_to_openIRM.html
 ```
 
 ## Read the results
@@ -82,12 +96,21 @@ method, change `curve_stress` to `"nss_legacy"` before generating the P
 file. This selects the paper's curve fit. The Python and MATLAB random
 streams differ.
 
-For further examples, see the [parallel SCR benchmark](parallel_scr.py)
-and [guarantee study](guarantee_study.py).
+## Standalone Python scripts
+
+The same pip installation runs the [parallel SCR benchmark](parallel_scr.py)
+and [guarantee study](guarantee_study.py). From the folder containing
+the downloaded scripts, try these small runs. Use a fresh output directory
+each time for the guarantee study.
+
+```sh
+python parallel_scr.py --workers 2 --outer 2 --inner 32 --repeats 1
+python guarantee_study.py results/guarantee-demo --size 500 --paths 32
+```
 
 ## Test both tutorials
 
-From an [editable test installation](../README.md#start-here), run
+From an [editable test installation](../README.md#development-and-validation), run
 `python -m pytest -q tests/test_examples.py`. The tests execute the
 code cells and check the CSV dates, scenario identifiers and draw counts.
 They run without Jupyter or R Markdown rendering packages. The R test
