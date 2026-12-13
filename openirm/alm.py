@@ -127,6 +127,7 @@ def project(
     diagnostics=False,
     cohorts=(),
     cohort_history=None,
+    declared_growth=None,
 ):
     """Project one vectorized batch. Trace arrays have shape (periods, paths).
 
@@ -182,7 +183,9 @@ def project(
 
     for k, (flow, end) in enumerate(zip(flows, paths, strict=True)):
         if k % p.periods == 0:
-            growth = p.growth(free, reserve)
+            growth = (
+                p.growth(free, reserve) if declared_growth is None else declared_growth
+            )
         if not outer:
             cumulative *= growth
             annuity = (annuity + 1) * growth
